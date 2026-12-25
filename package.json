@@ -5,6 +5,7 @@
   "scripts": {
     "read-order": "node scripts/read-order.mjs",
     "fill-or-kill": "node scripts/fill-or-kill.mjs",
+    "fill-or-kill-miss": "node scripts/fill-or-kill-miss.mjs",
     "start": "node server/index.mjs",
     "dev": "next dev",
     "build": "next build",
