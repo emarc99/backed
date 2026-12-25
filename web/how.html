@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="only light" />
+    <title>How it works · Backed</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
+      <p class="testnet">Testnet</p>
+      <nav class="nav" aria-label="Journey">
+        <a href="/take">Take</a>
+        <a href="/how">How it works</a>
+        <a href="/proof">Proof</a>
+      </nav>
+      <button type="button" id="connect-btn" class="ghost">Connect Freighter</button>
+      <p class="wallet" id="wallet">No wallet</p>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <p class="kicker">How it works</p>
+        <h1>A listed order <em>can still fail to pay.</em></h1>
+        <p class="lede">AXIS keeps tokens in the maker account. An open order can stay listed after the maker spends the USDC or the allowance expires.</p>
+      </section>
+
+      <ol class="journey how">
+        <li>
+          <span>01</span>
+          <strong>Preview re-reads the makers</strong>
+          <em>The backend quotes a direct USDC/XLM path, then checks each order, the maker balance, and the allowance to AXIS.</em>
+        </li>
+        <li>
+          <span>02</span>
+          <strong>The contract checks again</strong>
+          <em>A missing order, the wrong pair, a worse price, or a maker who cannot pay is refused before any transfer.</em>
+        </li>
+        <li>
+          <span>03</span>
+          <strong>FillOrKill, or nothing moves</strong>
+          <em>A take that can fill opens the USDC trustline, approves the XLM, and trades. The bought USDC must meet the minimum.</em>
+        </li>
+      </ol>
+
+      <section class="panel notes">
+        <h2>What a plain AXIS fill does</h2>
+        <p>A plain Fill can skip an unbacked maker and succeed short. FillOrKill reverts with 709 NotFilled and does not name the order. Backed names that order, and the take never rests as a new order.</p>
+        <div class="actions"><a class="button" href="/take">Start a take</a></div>
+      </section>
+    </main>
+
+    <script src="/freighter-api.js"></script>
+    <script src="/site.js"></script>
+  </body>
+</html>
