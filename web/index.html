@@ -72,12 +72,24 @@
         </li>
       </ol>
 
-      <p class="proof">Backed <span class="mono" id="backed-id">loading</span></p>
-      <p class="stale">
-        AXIS <span class="mono" id="axis-id">loading</span>.
-        This app does not use the wallet-guide contract
-        <span class="mono" id="stale-id">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</span>.
-      </p>
+      <section class="contracts" aria-label="Live contracts">
+        <article>
+          <p class="contract-role">This take</p>
+          <h2>Backed</h2>
+          <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB">CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB</a>
+        </article>
+        <article>
+          <p class="contract-role">Order book</p>
+          <h2>AXIS</h2>
+          <a class="mono" id="axis-id" href="https://stellar.expert/explorer/testnet/contract/CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS">CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS</a>
+        </article>
+        <article class="unused">
+          <p class="contract-role">Not used</p>
+          <h2>Wallet guide</h2>
+          <a class="mono" id="stale-id" href="https://stellar.expert/explorer/testnet/contract/CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</a>
+          <p>This app does not use that contract.</p>
+        </article>
+      </section>
     </main>
 
     <script src="/freighter-api.js"></script>

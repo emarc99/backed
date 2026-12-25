@@ -64,7 +64,11 @@ async function loadHealth() {
   window.backedHealth = health;
   const set = (id, value) => {
     const node = document.getElementById(id);
-    if (node && value) node.textContent = value;
+    if (!node || !value) return;
+    node.textContent = value;
+    if (node.tagName === "A") {
+      node.href = `https://stellar.expert/explorer/testnet/contract/${value}`;
+    }
   };
   set("axis-id", health.axis);
   set("backed-id", health.backed);
