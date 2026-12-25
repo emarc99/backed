@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -303,18 +303,32 @@ createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && existsSync(webRoot)) {
-      const urlPath = req.url === "/" ? "/index.html" : req.url.split("?")[0];
-      const file = path.normalize(path.join(webRoot, urlPath));
-      if (file.startsWith(webRoot) && existsSync(file)) {
-        const ext = path.extname(file);
-        const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
-        res.writeHead(200, { "content-type": types[ext] ?? "application/octet-stream" });
-        res.end(await readFile(file));
-        return;
+      const urlPath = (req.url ?? "/").split("?")[0];
+      const relative = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const file = path.resolve(webRoot, relative);
+      const rootPath = path.resolve(webRoot);
+      if (file.startsWith(rootPath + path.sep) || file === rootPath) {
+        try {
+          const info = await stat(file);
+          if (info.isFile()) {
+            const ext = path.extname(file);
+            const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+            const body = await readFile(file);
+            res.writeHead(200, { "content-type": types[ext] ?? "application/octet-stream" });
+            res.end(body);
+            return;
+          }
+        } catch {
+          // Missing files fall through to the 404 below.
+        }
       }
     }
     send(res, 404, { ok: false, reason: "not-found" });
   } catch (error) {
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
     send(res, 500, { ok: false, reason: "request-failed", detail: error.message });
   }
 }).listen(port, "127.0.0.1", () => {
