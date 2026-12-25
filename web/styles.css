@@ -508,6 +508,17 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 
 .detail { color: var(--secondary); }
 .detail { margin: 4px 0 0; }
+.detail-order {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 860px) {
+  .detail-order { font-size: 0.68rem; }
+}
 
 .status[data-state="preview-ready"],
 .status[data-state="filled"] { color: var(--filled); }
@@ -519,6 +530,14 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 #preview, #result {
   margin-top: 22px;
   padding: 20px;
+}
+
+.stage.compact #preview { margin-top: 0; }
+
+#preview[data-kind="refused"] {
+  background: var(--refused-bg);
+  border-color: var(--refused);
+  box-shadow: 8px 8px 0 rgba(154, 43, 26, 0.16);
 }
 
 #result { margin-bottom: 28px; }

@@ -13,7 +13,7 @@ const refusalCopy = {
   "too-many-orders": "The quote listed more orders than one take can use.",
   missing: "is no longer on the book.",
   "wrong-pair": "is not a USDC/XLM order.",
-  "worse-price": "is worse than this minimum.",
+  "worse-price": "pays less than this minimum.",
   unbacked: "cannot pay.",
   "cannot-fill": "cannot fill the rest of this take.",
   "below-minimum": "The book cannot meet this minimum.",
@@ -33,15 +33,18 @@ function fromStroops(value) {
 function refusalText(body) {
   const copy = refusalCopy[body.reason] ?? "The take was refused.";
   if (body.orderId && !copy.startsWith("The ") && !copy.startsWith("Enter ") && !copy.startsWith("XLM ")) {
-    return `Order ${body.orderId} ${copy}`;
+    return `This order ${copy}`;
   }
   return body.detail ? `${copy} ${body.detail}` : copy;
 }
 
-function setState(state, detail) {
+function setState(state, detail, orderId) {
   document.getElementById("status").dataset.state = state;
   document.getElementById("status").textContent = labels[state] ?? state;
   document.getElementById("detail").textContent = detail ?? "";
+  const orderEl = document.getElementById("detail-order");
+  orderEl.hidden = !orderId;
+  orderEl.textContent = orderId ? `Order ${orderId}` : "";
   document.getElementById("ticket").dataset.state = state;
   document.getElementById("ticket-state").textContent = labels[state] ?? state;
   document.getElementById("ticket-note").textContent = detail || "Connect Freighter on testnet, then sign.";
@@ -68,8 +71,12 @@ if (!stored) {
     document.getElementById("makers-title").textContent = "This take cannot fill";
     document.getElementById("ticket-expect").textContent = "—";
     const requestFailed = preview.body.reason === "quote-failed" || preview.body.reason === "request-failed";
-    setState(requestFailed ? "request-failed" : "preview-refused", refusalText(preview.body));
-    signBtn.disabled = true;
+    const refused = requestFailed ? "request-failed" : "preview-refused";
+    setState(refused, refusalText(preview.body), preview.body.orderId);
+    document.getElementById("preview").dataset.kind = "refused";
+    document.getElementById("change-amounts").classList.remove("ghost");
+    document.getElementById("ticket-note").textContent = "Change the amounts, then preview again.";
+    signBtn.hidden = true;
   } else {
     for (const order of preview.body.orders) {
       const row = document.createElement("tr");
