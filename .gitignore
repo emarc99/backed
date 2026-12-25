@@ -1,0 +1,19 @@
+# Secrets and local demo keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build output
+node_modules/
+dist/
+target/
+contracts/**/target/
+*.wasm
+
+# Local tooling
+.DS_Store
+Thumbs.db
+*.log
+.stellar/
