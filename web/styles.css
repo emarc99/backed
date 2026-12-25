@@ -40,6 +40,8 @@ header, main {
   margin: 0 auto;
 }
 
+main { padding-bottom: 64px; }
+
 header {
   display: flex;
   flex-wrap: wrap;
@@ -456,6 +458,8 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   margin-top: 22px;
   padding: 20px;
 }
+
+#result { margin-bottom: 28px; }
 
 #toast {
   position: fixed;
