@@ -101,6 +101,8 @@ The amounts on the page are a starting point. The live book changes. If preview 
 
 `npm run demo` needs no wallet. It starts the backend if none is running, funds a maker and a taker, fills, sets the maker allowance to 0, refuses the same take, then restores the allowance and fills again. On the first run it writes `MAKER_SECRET` and `TAKER_SECRET` into `.env`. Those values are generated on the machine. Git ignores `.env`. `BACKED_URL` defaults to `http://127.0.0.1:8787`.
 
+Vercel serves the same pages and the same `/health`, `/preview`, `/prepare`, and `/result` paths from the Next.js app. The build command is `npm run build`. Local judges can keep using `npm start` and `npm run demo`. The pages still have no signing key.
+
 Local contract tests:
 
 ```bash
