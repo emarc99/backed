@@ -304,7 +304,15 @@ createServer(async (req, res) => {
     }
     if (req.method === "GET" && existsSync(webRoot)) {
       const urlPath = (req.url ?? "/").split("?")[0];
-      const relative = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const pages = {
+        "/": "index.html",
+        "/take": "take.html",
+        "/makers": "makers.html",
+        "/receipt": "receipt.html",
+        "/how": "how.html",
+        "/proof": "proof.html",
+      };
+      const relative = pages[urlPath] ?? urlPath.replace(/^\/+/, "");
       const file = path.resolve(webRoot, relative);
       const rootPath = path.resolve(webRoot);
       if (file.startsWith(rootPath + path.sep) || file === rootPath) {
