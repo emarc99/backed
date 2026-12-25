@@ -95,7 +95,7 @@ npm install
 npm start
 ```
 
-Open `http://127.0.0.1:8787`. Preview shows the orders the take would fill, or the order id that cannot pay. Connect Freighter on testnet, then sign. The page has no signing key. If Freighter is missing, the page says to install Freighter and switch it to testnet.
+Open `http://127.0.0.1:8787`. The landing page starts the take. `/take` sets the XLM amount and the minimum USDC. `/makers` shows the orders the take would fill, or the order id that cannot pay. Connect Freighter on testnet, then sign. `/receipt` shows the fill or the refusal. `/how` and `/proof` explain the check and the recorded hashes. The pages have no signing key. If Freighter is missing, the page says to install Freighter and switch it to testnet.
 
 The amounts on the page are a starting point. The live book changes. If preview names a worse price or an order that cannot pay, lower the minimum USDC or the sell amount until the listed makers can pay.
 
