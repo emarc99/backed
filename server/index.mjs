@@ -162,6 +162,52 @@ function refusalFromSimulation(sim) {
   };
 }
 
+function namedOrderFromDiagnostics(tx) {
+  const text = JSON.stringify(tx.diagnosticEventsXdr ?? [], (_, value) =>
+    typeof value === "bigint" ? value.toString() : value,
+  );
+  const logged = text.match(/backed refusal[\s\S]{0,120}?(\d{2,})/);
+  if (logged) return logged[1];
+  const take = text.match(/"symbol":"take"[\s\S]{0,500}?"u128":"(\d+)"/);
+  const ids = [...text.matchAll(/"symbol":"take"[\s\S]{0,800}?"vec":\[(.*?)\]/g)];
+  if (ids.length === 1) {
+    const found = [...ids[0][1].matchAll(/"u128":"(\d+)"/g)].map((match) => match[1]);
+    if (found.length === 1) return found[0];
+  }
+  return take ? take[1] : null;
+}
+
+function contractError(tx) {
+  const text = JSON.stringify(tx.diagnosticEventsXdr ?? []);
+  const match = text.match(/"contract":(\d+)/);
+  return match ? Number(match[1]) : null;
+}
+
+async function takeResult(body) {
+  if (!body.hash) return { ok: false, reason: "invalid-amount", detail: "hash is required" };
+  const tx = await server.getTransaction(body.hash);
+  if (tx.status === "NOT_FOUND") return { ok: false, status: "NOT_FOUND" };
+  if (tx.status === "SUCCESS") {
+    const value = scValToNative(tx.returnValue);
+    return {
+      ok: true,
+      status: "SUCCESS",
+      sold: value[0].toString(),
+      bought: value[1].toString(),
+    };
+  }
+  let orderId = namedOrderFromDiagnostics(tx);
+  let reason = ERRORS[contractError(tx)] ?? "refused";
+  if (body.trader && body.sellXlm && body.minUsdc) {
+    const checked = await preview(body);
+    if (!checked.ok && checked.orderId) {
+      orderId = checked.orderId;
+      reason = checked.reason ?? reason;
+    }
+  }
+  return { ok: false, status: "FAILED", reason, orderId };
+}
+
 async function prepare(body) {
   if (!body.trader) return { ok: false, reason: "invalid-amount", detail: "trader is required" };
   const checked = await preview(body);
@@ -239,12 +285,21 @@ createServer(async (req, res) => {
         xlm: deployment.xlm,
         frozen: live.frozen,
         staleWalletGuideAxis: deployment.staleWalletGuideAxis,
+        rpcUrl: deployment.rpcUrl,
       });
       return;
     }
-    if (req.method === "POST" && (req.url === "/preview" || req.url === "/prepare")) {
+    if (req.method === "POST" && (req.url === "/preview" || req.url === "/prepare" || req.url === "/result")) {
       const body = await readBody(req);
-      send(res, 200, req.url === "/preview" ? await preview(body) : await prepare(body));
+      if (req.url === "/preview") send(res, 200, await preview(body));
+      else if (req.url === "/prepare") send(res, 200, await prepare(body));
+      else send(res, 200, await takeResult(body));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/freighter-api.js") {
+      const file = path.join(root, "..", "node_modules", "@stellar", "freighter-api", "build", "index.min.js");
+      res.writeHead(200, { "content-type": "text/javascript" });
+      res.end(await readFile(file));
       return;
     }
     if (req.method === "GET" && existsSync(webRoot)) {

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@axis-markets/client": "0.9.4",
+    "@stellar/freighter-api": "6.0.2",
     "@stellar/stellar-sdk": "17.4.0"
   }
 }

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="only light" />
+    <title>Backed</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <p class="brand">Backed</p>
+      <p class="testnet">Testnet</p>
+      <p class="axis">AXIS <span id="axis-id" class="mono">loading</span></p>
+    </header>
+
+    <main>
+      <h1>Fills in full, or nothing moves.</h1>
+      <p class="stale">
+        This app does not use the wallet-guide contract
+        <span class="mono" id="stale-id">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</span>.
+      </p>
+
+      <form id="take-form">
+        <label>
+          Sell amount in XLM
+          <input id="sell-xlm" name="sellXlm" inputmode="decimal" value="1.29" autocomplete="off" />
+        </label>
+        <label>
+          Minimum USDC
+          <input id="min-usdc" name="minUsdc" inputmode="decimal" value="0.2" autocomplete="off" />
+        </label>
+        <div class="actions">
+          <button type="submit" id="preview-btn">Preview</button>
+          <button type="button" id="connect-btn">Connect Freighter</button>
+          <button type="button" id="sign-btn" disabled>Sign</button>
+        </div>
+      </form>
+
+      <p id="status" class="status" data-state="idle">Idle</p>
+      <p id="detail" class="detail"></p>
+
+      <section id="preview" hidden>
+        <h2>Preview</h2>
+        <table>
+          <caption class="quiet">Orders this take would fill</caption>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Maker USDC left</th>
+              <th>Bought</th>
+            </tr>
+          </thead>
+          <tbody id="order-rows"></tbody>
+        </table>
+      </section>
+
+      <section id="result" hidden>
+        <h2 id="result-title"></h2>
+        <p id="result-body"></p>
+        <p id="result-hash" class="mono"></p>
+      </section>
+    </main>
+
+    <script src="/freighter-api.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
