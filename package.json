@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "read-order": "node scripts/read-order.mjs",
-    "fill-or-kill": "node scripts/fill-or-kill.mjs"
+    "fill-or-kill": "node scripts/fill-or-kill.mjs",
+    "start": "node server/index.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

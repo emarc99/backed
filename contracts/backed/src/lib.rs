@@ -170,6 +170,10 @@ impl Backed {
             env.panic_with_error(TakeError::BelowMinimum);
         }
 
+        // AXIS pulls the sold XLM with transfer_from, so the trader grants that allowance in this call.
+        let live_until = env.ledger().sequence().saturating_add(1_000);
+        token::Client::new(&env, &xlm).approve(&trader, &axis, &sell_xlm_amount, &live_until);
+
         let traded: (i128, i128, Option<u128>) = env.invoke_contract(
             &axis,
             &Symbol::new(&env, "trade"),
