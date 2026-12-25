@@ -1,0 +1,15 @@
+{
+  "name": "backed",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "read-order": "node scripts/read-order.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@axis-markets/client": "0.9.4",
+    "@stellar/stellar-sdk": "17.4.0"
+  }
+}
