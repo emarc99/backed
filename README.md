@@ -4,6 +4,53 @@ A take on AXIS testnet fills the signed XLM amount in full, or the contract refu
 
 Backed is for a shop that must turn a fixed amount of XLM into USDC and cannot use a partial fill or a resting remainder.
 
+## How it works
+
+```mermaid
+flowchart TD
+    Page["Page · Freighter on testnet"] -->|"POST /preview"| Preview
+    Demo["npm run demo · keys in .env"] -->|"POST /preview"| Preview
+
+    subgraph Backend["Node backend · server/index.mjs · no signing key"]
+        Preview["preview"] --> Quote["AXIS quote · direct USDC/XLM"]
+        Quote --> Read["Read order, maker USDC balance, allowance to AXIS"]
+        Read --> Backed{"Listed makers can pay this fill?"}
+        Backed -->|"no"| Named["Preview refused · name the order id"]
+        Backed -->|"yes"| Prepare["POST /prepare · simulate take"]
+        Prepare --> Unsigned["Unsigned XDR"]
+    end
+
+    Unsigned --> Sign{"Who signs?"}
+    Sign -->|"page"| Freighter["Freighter"]
+    Sign -->|"demo"| Local["Demo keypair"]
+    Freighter --> Submit["Submit to Soroban testnet"]
+    Local --> Submit
+
+    subgraph Take["Backed contract · take"]
+        Submit --> Auth["trader.require_auth"]
+        Auth --> Trust["USDC trust(trader)"]
+        Trust --> Walk["Walk listed order ids · at most 20"]
+        Walk --> Funds{"Balance and allowance cover this claim?"}
+        Funds -->|"no"| Refuse["Refuse · name the order · no transfer"]
+        Funds -->|"yes"| Approve["Approve XLM to AXIS"]
+        Approve --> Trade["AXIS trade · FillOrKill · Sell"]
+        Trade --> Min{"Bought USDC meets min_usdc?"}
+        Min -->|"no"| Revert["Revert"]
+        Min -->|"yes"| Fill["Return sold and bought"]
+    end
+
+    Fill --> Result["POST /result · Filled"]
+    Refuse --> ResultRefuse["POST /result · Refused · order id"]
+```
+
+**Preview (`POST /preview`).** The page and the demo both send the trader, the XLM amount, and the minimum USDC. The backend quotes AXIS for a direct USDC/XLM path, then re-reads each listed order, the maker USDC balance, and the allowance to AXIS. One allowance backs every order that maker has selling USDC. Earlier orders in the list consume that allowance first. If a maker cannot pay, preview names that order and the wallet stays closed.
+
+**Prepare (`POST /prepare`).** The backend simulates `take` and returns the unsigned transaction. The page asks Freighter to sign. The demo signs with the local key. Neither path gives the server a signing key.
+
+**Take.** The contract checks the same list again. A missing order, the wrong pair, a worse price, or a maker who cannot pay is refused before any transfer, and the refusal names that order. A take that can fill opens a missing USDC trustline, approves the XLM AXIS will pull, and calls AXIS `trade` as `FillOrKill`. The bought USDC must meet the minimum. Tokens stay in the maker and taker accounts. The take never rests as a new order.
+
+**Result (`POST /result`).** After the transaction lands, the page reads the sold and bought amounts, or the order id the refusal named. If the book moved after preview, the page shows that on-chain result.
+
 ## What AXIS already does
 
 AXIS keeps tokens in the maker account. An open order can stay listed after the maker spends the tokens or the allowance expires. A plain `Fill` can skip that maker and succeed short. `FillOrKill` reverts with `709 NotFilled` and does not name the order. One trade fills at most 20 makers. The caller lists the order ids. AXIS does not search the book for the caller.
