@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="only light" />
+    <title>Take · Backed</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
+      <p class="testnet">Testnet</p>
+      <nav class="nav" aria-label="Journey">
+        <a href="/take">Take</a>
+        <a href="/how">How it works</a>
+        <a href="/proof">Proof</a>
+      </nav>
+      <button type="button" id="connect-btn" class="ghost">Connect Freighter</button>
+      <p class="wallet" id="wallet">No wallet</p>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <p class="kicker">01 · Set the take</p>
+        <h1>How much XLM, <em>and the least USDC?</em></h1>
+        <p class="lede">Preview checks the AXIS quote and each maker. A connected wallet can then sign this take.</p>
+      </section>
+
+      <section class="stage compact">
+        <form id="take-form" class="panel">
+          <div class="fields">
+            <label>
+              Sell amount
+              <span class="field">
+                <input id="sell-xlm" name="sellXlm" inputmode="decimal" value="1.29" autocomplete="off" />
+                <span>XLM</span>
+              </span>
+            </label>
+            <label>
+              Minimum received
+              <span class="field">
+                <input id="min-usdc" name="minUsdc" inputmode="decimal" value="0.2" autocomplete="off" />
+                <span>USDC</span>
+              </span>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" id="preview-btn">Preview the makers</button>
+            <button type="button" id="sign-btn" class="sign" disabled>Sign the take</button>
+            <a class="button ghost" id="makers-link" href="/makers" hidden>See the makers</a>
+          </div>
+          <p id="status" class="status" data-state="idle">Idle</p>
+          <p id="detail" class="detail"></p>
+        </form>
+
+        <aside class="ticket" id="ticket" data-state="idle">
+          <div class="ticket-top">
+            <p class="ticket-kicker">Take ticket</p>
+            <p class="ticket-state" id="ticket-state">Idle</p>
+          </div>
+          <p class="ticket-sell"><span id="ticket-sell" class="mono">1.29</span> <small>XLM</small></p>
+          <p class="ticket-arrow">sells for at least</p>
+          <p class="ticket-min"><span id="ticket-min" class="mono">0.2</span> <small>USDC</small></p>
+          <div class="ticket-expect">
+            <p>Expected USDC</p>
+            <p class="mono" id="ticket-expect">—</p>
+          </div>
+          <p class="ticket-note" id="ticket-note">Preview the orders, then sign the take.</p>
+        </aside>
+      </section>
+    </main>
+
+    <script src="/freighter-api.js"></script>
+    <script src="/site.js"></script>
+    <script src="/take.js"></script>
+  </body>
+</html>
