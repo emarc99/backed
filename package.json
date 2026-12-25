@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "read-order": "node scripts/read-order.mjs"
+    "read-order": "node scripts/read-order.mjs",
+    "fill-or-kill": "node scripts/fill-or-kill.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
