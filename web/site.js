@@ -21,6 +21,32 @@ function setWallet(address) {
   window.dispatchEvent(new CustomEvent("backed-wallet", { detail: address }));
 }
 
+function showToast(kind, text, hash) {
+  let toast = document.getElementById("toast");
+  if (!toast) {
+    toast = document.createElement("aside");
+    toast.id = "toast";
+    toast.setAttribute("role", "status");
+    document.body.append(toast);
+  }
+  toast.hidden = false;
+  toast.dataset.kind = kind;
+  toast.replaceChildren();
+  const message = document.createElement("p");
+  message.textContent = text;
+  toast.append(message);
+  if (hash) {
+    const link = document.createElement("a");
+    link.href = `https://stellar.expert/explorer/testnet/tx/${hash}`;
+    link.textContent = `${hash.slice(0, 8)}…${hash.slice(-6)}`;
+    toast.append(link);
+  }
+}
+
+function hideToast() {
+  document.getElementById("toast")?.remove();
+}
+
 function markNav() {
   const path = location.pathname.replace(/\.html$/, "") || "/";
   for (const link of document.querySelectorAll(".nav a")) {
@@ -103,4 +129,4 @@ document.getElementById("connect-btn")?.addEventListener("click", () => {
 restoreWallet().catch(() => {});
 loadHealth().catch(() => {});
 
-window.backedSite = { storedAddress, connectWallet, restoreWallet, shortAddress };
+window.backedSite = { storedAddress, connectWallet, restoreWallet, shortAddress, showToast, hideToast };
