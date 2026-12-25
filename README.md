@@ -86,6 +86,12 @@ The wallet guide and the contract-client page still hardcode `CAVICL644SJP472RBL
 
 The refusal failed on chain after the maker USDC allowance to AXIS was set to 0. The trade balances matched the balances from immediately before that take. The taker paid only the network fee.
 
+A plain AXIS `FillOrKill`, after the maker allowance was set to 0, failed with `709 NotFilled` and did not name the order:
+
+- FillOrKill: [`378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9`](https://stellar.expert/explorer/testnet/tx/378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9)
+
+`npm run fill-or-kill-miss` posts a maker order, prepares the `FillOrKill` while that maker can pay, clears the maker allowance, and submits the signed trade. The AXIS client stops a failed simulation before submit, so the recorded hash is the trade that landed and failed. The error event holds only `709`.
+
 ## Run
 
 Node 22.12 or later. From the repo root:
@@ -124,5 +130,6 @@ Backed is for a shop that must turn a fixed XLM amount into at least a set USDC 
 - Contract: `CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB`
 - Fill: `08c8ff256a72a395308c404dd2f788b9ff713f0fc6ea97fb4c37ab6a71da5095`
 - Refusal: `67e1d42bb328ac767d7d27e9b682c51ee5c98988f528e39d4c520ff6cd2f880f`
+- Plain FillOrKill, 709 NotFilled: `378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9`
 - Judge path: `npm install` and `npm run demo`
 - License: MIT

@@ -416,6 +416,8 @@ a.button {
 
 .notes { margin: 8px 0 42px; }
 .ids { margin: 8px 0 42px; }
+.compare { margin: 8px 0 18px; }
+.compare .result-kicker { color: var(--refused); }
 .how { margin-top: 18px; }
 .orders { margin: 22px 0 42px; overflow-x: auto; }
 
