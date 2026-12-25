@@ -2,7 +2,7 @@
 
 A take on AXIS testnet fills the signed XLM amount in full, or the contract refuses and names the order that could not pay. Tokens stay in the maker and taker accounts. The take never rests as a new order.
 
-Backed is for a shop that must turn a fixed amount of XLM into USDC and cannot use a partial fill or a resting remainder.
+Backed is for a shop that must turn a fixed amount of XLM into USDC. A partial fill leaves the shop short, and a resting order leaves the XLM unsold.
 
 ## How it works
 
@@ -116,3 +116,13 @@ This build is testnet only. Testnet USDC for the demo comes from selling XLM on 
 AXIS may skip an unbacked maker in the quote. Backed still checks the orders the quote returns. If the book moves between preview and submit, the page shows the on-chain result. A timeout is unconfirmed. Check the transaction hash before submitting again.
 
 A refused take still pays the network fee. USDC balances, and the maker XLM balance, stay where they were.
+
+## Submission
+
+Backed is for a shop that must turn a fixed XLM amount into at least a set USDC amount. A partial fill leaves the shop short, and a resting order leaves the XLM unsold. The take fills in full, or the contract refuses and names the order that could not pay.
+
+- Contract: `CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB`
+- Fill: `08c8ff256a72a395308c404dd2f788b9ff713f0fc6ea97fb4c37ab6a71da5095`
+- Refusal: `67e1d42bb328ac767d7d27e9b682c51ee5c98988f528e39d4c520ff6cd2f880f`
+- Judge path: `npm install` and `npm run demo`
+- License: MIT
