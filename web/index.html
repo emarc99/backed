@@ -9,60 +9,78 @@
   </head>
   <body>
     <header>
-      <p class="brand">Backed</p>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
       <p class="testnet">Testnet</p>
-      <p class="axis">AXIS <span id="axis-id" class="mono">loading</span></p>
+      <nav class="nav" aria-label="Journey">
+        <a href="/take">Take</a>
+        <a href="/how">How it works</a>
+        <a href="/proof">Proof</a>
+      </nav>
+      <button type="button" id="connect-btn" class="ghost">Connect Freighter</button>
+      <p class="wallet" id="wallet">No wallet</p>
     </header>
 
     <main>
-      <h1>Fills in full, or nothing moves.</h1>
+      <section class="stage">
+        <div class="hero">
+          <p class="kicker">USDC / XLM on AXIS</p>
+          <h1>Fills in full, <em>or nothing moves.</em></h1>
+          <p class="lede">A shop that must turn a fixed XLM amount into USDC. The take fills, or the contract names the order that could not pay.</p>
+          <div class="cta">
+            <a class="button" href="/take">Start a take</a>
+            <a class="button ghost" href="/proof">See the proof</a>
+          </div>
+        </div>
+
+        <aside class="ticket" data-state="idle">
+          <div class="ticket-top">
+            <p class="ticket-kicker">Take ticket</p>
+            <p class="ticket-state">Ready to preview</p>
+          </div>
+          <p class="ticket-sell"><span class="mono">1.29</span> <small>XLM</small></p>
+          <p class="ticket-arrow">sells for at least</p>
+          <p class="ticket-min"><span class="mono">0.2</span> <small>USDC</small></p>
+          <div class="ticket-expect">
+            <p>Expected USDC</p>
+            <p class="mono">Live book</p>
+          </div>
+          <p class="ticket-note">Preview the makers before the wallet opens.</p>
+        </aside>
+      </section>
+
+      <ol class="journey">
+        <li>
+          <a href="/take">
+            <span>01</span>
+            <strong>Set the take</strong>
+            <em>Name the XLM to sell and the least USDC that must come back.</em>
+          </a>
+        </li>
+        <li>
+          <a href="/makers">
+            <span>02</span>
+            <strong>Read the makers</strong>
+            <em>See each order the quote listed, or the order that cannot pay.</em>
+          </a>
+        </li>
+        <li>
+          <a href="/receipt">
+            <span>03</span>
+            <strong>Keep the receipt</strong>
+            <em>A fill shows the USDC received. A refusal shows the hash and the order.</em>
+          </a>
+        </li>
+      </ol>
+
+      <p class="proof">Backed <span class="mono" id="backed-id">loading</span></p>
       <p class="stale">
+        AXIS <span class="mono" id="axis-id">loading</span>.
         This app does not use the wallet-guide contract
         <span class="mono" id="stale-id">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</span>.
       </p>
-
-      <form id="take-form">
-        <label>
-          Sell amount in XLM
-          <input id="sell-xlm" name="sellXlm" inputmode="decimal" value="1.29" autocomplete="off" />
-        </label>
-        <label>
-          Minimum USDC
-          <input id="min-usdc" name="minUsdc" inputmode="decimal" value="0.2" autocomplete="off" />
-        </label>
-        <div class="actions">
-          <button type="submit" id="preview-btn">Preview</button>
-          <button type="button" id="connect-btn">Connect Freighter</button>
-          <button type="button" id="sign-btn" disabled>Sign</button>
-        </div>
-      </form>
-
-      <p id="status" class="status" data-state="idle">Idle</p>
-      <p id="detail" class="detail"></p>
-
-      <section id="preview" hidden>
-        <h2>Preview</h2>
-        <table>
-          <caption class="quiet">Orders this take would fill</caption>
-          <thead>
-            <tr>
-              <th>Order</th>
-              <th>Maker USDC left</th>
-              <th>Bought</th>
-            </tr>
-          </thead>
-          <tbody id="order-rows"></tbody>
-        </table>
-      </section>
-
-      <section id="result" hidden>
-        <h2 id="result-title"></h2>
-        <p id="result-body"></p>
-        <p id="result-hash" class="mono"></p>
-      </section>
     </main>
 
     <script src="/freighter-api.js"></script>
-    <script src="/app.js"></script>
+    <script src="/site.js"></script>
   </body>
 </html>
