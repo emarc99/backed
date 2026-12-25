@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="only light" />
+    <title>Proof · Backed</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
+      <p class="testnet">Testnet</p>
+      <nav class="nav" aria-label="Journey">
+        <a href="/take">Take</a>
+        <a href="/how">How it works</a>
+        <a href="/proof">Proof</a>
+      </nav>
+      <button type="button" id="connect-btn" class="ghost">Connect Freighter</button>
+      <p class="wallet" id="wallet">No wallet</p>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <p class="kicker">Proof</p>
+        <h1>Two hashes. <em>One fill, one refusal.</em></h1>
+        <p class="lede">These testnet transactions came from the no-wallet demo. The refusal failed after the maker allowance was set to zero, and the trade balances did not change.</p>
+      </section>
+
+      <section class="proof-grid">
+        <article class="panel" data-kind="filled">
+          <p class="result-kicker">Filled</p>
+          <h2>The signed XLM amount filled</h2>
+          <p class="mono hash">
+            <a href="https://stellar.expert/explorer/testnet/tx/08c8ff256a72a395308c404dd2f788b9ff713f0fc6ea97fb4c37ab6a71da5095">08c8ff256a72a395308c404dd2f788b9ff713f0fc6ea97fb4c37ab6a71da5095</a>
+          </p>
+        </article>
+        <article class="panel" data-kind="refused">
+          <p class="result-kicker">Refused</p>
+          <h2>The take refused and named the order</h2>
+          <p class="mono hash">
+            <a href="https://stellar.expert/explorer/testnet/tx/67e1d42bb328ac767d7d27e9b682c51ee5c98988f528e39d4c520ff6cd2f880f">67e1d42bb328ac767d7d27e9b682c51ee5c98988f528e39d4c520ff6cd2f880f</a>
+          </p>
+        </article>
+      </section>
+
+      <section class="panel ids">
+        <h2>Live ids</h2>
+        <dl class="receipt-meta">
+          <div><dt>Backed</dt><dd class="mono" id="backed-id">loading</dd></div>
+          <div><dt>AXIS</dt><dd class="mono" id="axis-id">loading</dd></div>
+          <div><dt>USDC</dt><dd class="mono" id="usdc-id">loading</dd></div>
+          <div><dt>XLM</dt><dd class="mono" id="xlm-id">loading</dd></div>
+        </dl>
+        <p class="stale">
+          The wallet guide still hardcodes
+          <span class="mono" id="stale-id">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</span>.
+          This app does not use that id.
+        </p>
+      </section>
+    </main>
+
+    <script src="/freighter-api.js"></script>
+    <script src="/site.js"></script>
+  </body>
+</html>
