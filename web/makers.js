@@ -1,0 +1,201 @@
+const labels = {
+  "preview-ready": "Preview ready",
+  "preview-refused": "Preview refused",
+  "waiting-freighter": "Waiting for Freighter",
+  submitted: "Submitted",
+  "request-failed": "Request failed",
+};
+
+const refusalCopy = {
+  "invalid-amount": "Enter a sell amount and a minimum above zero.",
+  "empty-orders": "The quote listed no orders.",
+  "duplicate-order": "The quote repeated an order.",
+  "too-many-orders": "The quote listed more orders than one take can use.",
+  missing: "is no longer on the book.",
+  "wrong-pair": "is not a USDC/XLM order.",
+  "worse-price": "is worse than this minimum.",
+  unbacked: "cannot pay.",
+  "cannot-fill": "cannot fill the rest of this take.",
+  "below-minimum": "The book cannot meet this minimum.",
+  "remainder-left": "XLM would be left unsold.",
+  "quote-failed": "The AXIS quote failed.",
+  "request-failed": "The preview request failed.",
+  "simulation-failed": "The take could not be prepared.",
+};
+
+function fromStroops(value) {
+  const amount = BigInt(value);
+  const whole = amount / 10_000_000n;
+  const frac = (amount % 10_000_000n).toString().padStart(7, "0");
+  return `${whole}.${frac}`;
+}
+
+function refusalText(body) {
+  const copy = refusalCopy[body.reason] ?? "The take was refused.";
+  if (body.orderId && !copy.startsWith("The ") && !copy.startsWith("Enter ") && !copy.startsWith("XLM ")) {
+    return `Order ${body.orderId} ${copy}`;
+  }
+  return body.detail ? `${copy} ${body.detail}` : copy;
+}
+
+function setState(state, detail) {
+  document.getElementById("status").dataset.state = state;
+  document.getElementById("status").textContent = labels[state] ?? state;
+  document.getElementById("detail").textContent = detail ?? "";
+  document.getElementById("ticket").dataset.state = state;
+  document.getElementById("ticket-state").textContent = labels[state] ?? state;
+  document.getElementById("ticket-note").textContent = detail || "Connect Freighter on testnet, then sign.";
+}
+
+const stored = sessionStorage.getItem("backed.preview");
+if (!stored) {
+  document.getElementById("makers-empty").hidden = false;
+} else {
+  const preview = JSON.parse(stored);
+  document.getElementById("makers-stage").hidden = false;
+  document.getElementById("ticket-sell").textContent = preview.sellText;
+  document.getElementById("ticket-min").textContent = preview.minText;
+
+  const signBtn = document.getElementById("sign-btn");
+  const rowsEl = document.getElementById("order-rows");
+
+  function refreshSign() {
+    signBtn.disabled = !(preview.body.ok && window.backedSite.storedAddress());
+  }
+
+  if (!preview.body.ok) {
+    document.getElementById("makers-orders").hidden = true;
+    document.getElementById("makers-title").textContent = "This take cannot fill";
+    document.getElementById("ticket-expect").textContent = "—";
+    const requestFailed = preview.body.reason === "quote-failed" || preview.body.reason === "request-failed";
+    setState(requestFailed ? "request-failed" : "preview-refused", refusalText(preview.body));
+    signBtn.disabled = true;
+  } else {
+    for (const order of preview.body.orders) {
+      const row = document.createElement("tr");
+      for (const value of [order.id, fromStroops(order.amount), fromStroops(order.bought)]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      }
+      rowsEl.append(row);
+    }
+    document.getElementById("makers-orders").hidden = false;
+    document.getElementById("ticket-expect").textContent = fromStroops(preview.body.expectedUsdc);
+    setState("preview-ready", "The makers can fill this take.");
+    refreshSign();
+  }
+
+  window.addEventListener("backed-wallet", refreshSign);
+  window.addEventListener("backed-wallet-error", (event) => setState("request-failed", event.detail));
+
+  async function rpc(method, params) {
+    const health = window.backedHealth ?? {};
+    const res = await fetch(health.rpcUrl ?? "https://soroban-testnet.stellar.org", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    const body = await res.json();
+    if (body.error) throw new Error(body.error.message ?? "RPC request failed");
+    return body.result;
+  }
+
+  async function waitForTransaction(hash) {
+    for (let i = 0; i < 20; i++) {
+      const result = await rpc("getTransaction", { hash });
+      if (result.status === "SUCCESS" || result.status === "FAILED") return result;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    return { status: "NOT_FOUND" };
+  }
+
+  function saveReceipt(receipt) {
+    sessionStorage.setItem("backed.receipt", JSON.stringify(receipt));
+    location.href = "/receipt";
+  }
+
+  signBtn.addEventListener("click", async () => {
+    const address = window.backedSite.storedAddress();
+    if (!address || !preview.body.ok) return;
+    setState("waiting-freighter", "Preparing the unsigned take.");
+    try {
+      const prepared = await fetch("/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trader: address, sellXlm: preview.sellXlm, minUsdc: preview.minUsdc }),
+      }).then((res) => res.json());
+      if (!prepared.ok) {
+        preview.body = prepared;
+        sessionStorage.setItem("backed.preview", JSON.stringify(preview));
+        location.reload();
+        return;
+      }
+      setState("waiting-freighter", "Sign the take in Freighter.");
+      const signed = await window.freighterApi.signTransaction(prepared.xdr, {
+        networkPassphrase: prepared.networkPassphrase,
+        address,
+      });
+      if (signed.error || !signed.signedTxXdr) {
+        const message = signed.error?.message || signed.error || "Freighter did not sign the take.";
+        setState("request-failed", String(message));
+        return;
+      }
+      const sent = await rpc("sendTransaction", { transaction: signed.signedTxXdr });
+      if (!sent.hash) throw new Error("The network did not return a transaction hash");
+      setState("submitted", `Submitted ${sent.hash}.`);
+      const confirmed = await waitForTransaction(sent.hash);
+      if (confirmed.status === "NOT_FOUND") {
+        saveReceipt({
+          kind: "unconfirmed",
+          title: "Unconfirmed",
+          body: "The take is not confirmed. Check the hash before submitting again.",
+          hash: sent.hash,
+          sold: preview.sellText,
+          min: preview.minText,
+          trader: address,
+        });
+        return;
+      }
+      const outcome = await fetch("/result", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          hash: sent.hash,
+          trader: address,
+          sellXlm: preview.sellXlm,
+          minUsdc: preview.minUsdc,
+        }),
+      }).then((res) => res.json());
+      if (confirmed.status === "SUCCESS") {
+        const bought = outcome.bought ? fromStroops(outcome.bought) : null;
+        saveReceipt({
+          kind: "filled",
+          title: "Filled",
+          body: bought ? `USDC received ${bought}.` : "The signed XLM amount filled.",
+          hash: sent.hash,
+          sold: preview.sellText,
+          min: preview.minText,
+          trader: address,
+        });
+        return;
+      }
+      const named = outcome.orderId
+        ? outcome.reason === "unbacked"
+          ? ` Order ${outcome.orderId} cannot pay.`
+          : ` Order ${outcome.orderId} was refused.`
+        : "";
+      saveReceipt({
+        kind: "refused",
+        title: "Refused",
+        body: `The take refused.${named} Balances did not change.`,
+        hash: sent.hash,
+        sold: preview.sellText,
+        min: preview.minText,
+        trader: address,
+      });
+    } catch (error) {
+      setState("request-failed", error.message);
+    }
+  });
+}
