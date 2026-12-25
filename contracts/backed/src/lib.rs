@@ -93,6 +93,7 @@ impl Backed {
         sell_xlm_amount: i128,
         min_usdc: i128,
         order_ids: Vec<u128>,
+        live_until: u32,
     ) -> (i128, i128) {
         trader.require_auth();
 
@@ -170,8 +171,11 @@ impl Backed {
             env.panic_with_error(TakeError::BelowMinimum);
         }
 
-        // AXIS pulls the sold XLM with transfer_from, so the trader grants that allowance in this call.
-        let live_until = env.ledger().sequence().saturating_add(1_000);
+        // AXIS pulls the sold XLM with transfer_from. live_until is fixed by the caller so the
+        // signed authorization matches the approve call when the transaction lands.
+        if live_until <= env.ledger().sequence() {
+            env.panic_with_error(TakeError::InvalidAmount);
+        }
         token::Client::new(&env, &xlm).approve(&trader, &axis, &sell_xlm_amount, &live_until);
 
         let traded: (i128, i128, Option<u128>) = env.invoke_contract(

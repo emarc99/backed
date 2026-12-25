@@ -130,7 +130,7 @@ fn take_fills_when_one_maker_can_pay() {
     setup.axis.set_fill(&40_000_000, &10_000_000);
 
     let ids = Vec::from_array(&setup.env, [7]);
-    let (sold, bought) = setup.backed.take(&trader, &40_000_000, &10_000_000, &ids);
+    let (sold, bought) = setup.backed.take(&trader, &40_000_000, &10_000_000, &ids, &1_000);
     assert_eq!(sold, 40_000_000);
     assert_eq!(bought, 10_000_000);
 }
@@ -149,7 +149,7 @@ fn shared_allowance_refuses_the_second_order() {
     let ids = Vec::from_array(&setup.env, [1, 2]);
     let err = setup
         .backed
-        .try_take(&trader, &80_000_000, &20_000_000, &ids)
+        .try_take(&trader, &80_000_000, &20_000_000, &ids, &1_000)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, TakeError::Unbacked.into());
@@ -162,7 +162,7 @@ fn missing_order_is_refused() {
     let ids = Vec::from_array(&setup.env, [99]);
     let err = setup
         .backed
-        .try_take(&trader, &40_000_000, &10_000_000, &ids)
+        .try_take(&trader, &40_000_000, &10_000_000, &ids, &1_000)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, TakeError::OrderMissing.into());
@@ -181,7 +181,7 @@ fn worse_price_is_refused() {
     let ids = Vec::from_array(&setup.env, [3]);
     let err = setup
         .backed
-        .try_take(&trader, &40_000_000, &10_000_000, &ids)
+        .try_take(&trader, &40_000_000, &10_000_000, &ids, &1_000)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, TakeError::WorsePrice.into());
@@ -197,7 +197,7 @@ fn more_than_twenty_orders_are_refused() {
     }
     let err = setup
         .backed
-        .try_take(&trader, &40_000_000, &10_000_000, &ids)
+        .try_take(&trader, &40_000_000, &10_000_000, &ids, &1_000)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, TakeError::TooManyOrders.into());
@@ -215,6 +215,6 @@ fn dust_leftover_still_counts_as_filled() {
     setup.axis.set_fill(&40_000_000, &10_000_000);
 
     let ids = Vec::from_array(&setup.env, [4]);
-    let (_sold, bought) = setup.backed.take(&trader, &40_000_001, &10_000_000, &ids);
+    let (_sold, bought) = setup.backed.take(&trader, &40_000_001, &10_000_000, &ids, &1_000);
     assert_eq!(bought, 10_000_000);
 }

@@ -5,7 +5,8 @@
   "scripts": {
     "read-order": "node scripts/read-order.mjs",
     "fill-or-kill": "node scripts/fill-or-kill.mjs",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

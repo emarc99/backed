@@ -168,6 +168,8 @@ async function prepare(body) {
   if (!checked.ok) return checked;
 
   const source = await server.getAccount(body.trader);
+  const { sequence } = await server.getLatestLedger();
+  const liveUntil = sequence + 1_000;
   const contract = new Contract(deployment.backed);
   const tx = new TransactionBuilder(source, {
     fee: BASE_FEE,
@@ -183,6 +185,7 @@ async function prepare(body) {
           checked.orders.map((order) => BigInt(order.id)),
           { type: "u128" },
         ),
+        nativeToScVal(liveUntil, { type: "u32" }),
       ),
     )
     .setTimeout(60)
