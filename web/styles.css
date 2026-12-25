@@ -457,6 +457,30 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   padding: 20px;
 }
 
+#toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 5;
+  width: min(360px, calc(100% - 36px));
+  padding: 16px 18px;
+  background: var(--ticket);
+  color: var(--ticket-ink);
+  box-shadow: 8px 8px 0 var(--action);
+}
+
+#toast p { margin: 0; font-weight: 750; }
+
+#toast a {
+  display: inline-block;
+  margin-top: 8px;
+  color: #8ee0b4;
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+#toast[data-kind="request-failed"] { box-shadow: 8px 8px 0 #9a2b1a; }
+#toast[data-kind="request-failed"] a { color: #ffb4a8; }
+
 #preview { overflow-x: auto; }
 
 h2 {
@@ -519,6 +543,7 @@ a { color: var(--action); }
   .panel-head { flex-direction: column; }
   .wallet { text-align: left; }
   .ticket { box-shadow: 8px 8px 0 var(--action); }
+  #toast { right: 18px; left: 18px; width: auto; }
   table, thead, tbody, tr, th, td { display: block; }
   thead { display: none; }
   tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
