@@ -115,10 +115,19 @@ if (!stored) {
     location.href = "/receipt";
   }
 
+  function note(state, detail, hash) {
+    setState(state, detail);
+    window.backedSite.showToast(state, detail, hash);
+  }
+
   signBtn.addEventListener("click", async () => {
-    const address = window.backedSite.storedAddress();
-    if (!address || !preview.body.ok) return;
-    setState("waiting-freighter", "Preparing the unsigned take.");
+    const address = window.backedSite.storedAddress() || await window.backedSite.restoreWallet();
+    if (!address || !preview.body.ok) {
+      note("request-failed", "Connect Freighter and switch it to testnet.");
+      return;
+    }
+    signBtn.disabled = true;
+    note("waiting-freighter", "Preparing the take.");
     try {
       const prepared = await fetch("/prepare", {
         method: "POST",
@@ -131,19 +140,20 @@ if (!stored) {
         location.reload();
         return;
       }
-      setState("waiting-freighter", "Sign the take in Freighter.");
+      note("waiting-freighter", "Sign the take in Freighter.");
       const signed = await window.freighterApi.signTransaction(prepared.xdr, {
         networkPassphrase: prepared.networkPassphrase,
         address,
       });
       if (signed.error || !signed.signedTxXdr) {
         const message = signed.error?.message || signed.error || "Freighter did not sign the take.";
-        setState("request-failed", String(message));
+        note("request-failed", String(message));
+        refreshSign();
         return;
       }
       const sent = await rpc("sendTransaction", { transaction: signed.signedTxXdr });
       if (!sent.hash) throw new Error("The network did not return a transaction hash");
-      setState("submitted", `Submitted ${sent.hash}.`);
+      note("submitted", "Submitted. Waiting for the chain.", sent.hash);
       const confirmed = await waitForTransaction(sent.hash);
       if (confirmed.status === "NOT_FOUND") {
         saveReceipt({
@@ -195,7 +205,8 @@ if (!stored) {
         trader: address,
       });
     } catch (error) {
-      setState("request-failed", error.message);
+      note("request-failed", error.message);
+      refreshSign();
     }
   });
 }
