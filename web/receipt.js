@@ -8,7 +8,8 @@ if (!stored) {
   result.dataset.kind = receipt.kind;
   document.getElementById("result-kicker").textContent =
     receipt.kind === "filled" ? "Filled" : receipt.kind === "unconfirmed" ? "Unconfirmed" : "Refused";
-  document.getElementById("result-title").textContent = receipt.title;
+  document.getElementById("result-title").textContent =
+    receipt.kind === "filled" ? "The take filled" : receipt.kind === "unconfirmed" ? "The take is not confirmed" : "The take refused";
   document.getElementById("result-body").textContent = receipt.body;
   document.getElementById("receipt-sold").textContent = `${receipt.sold} XLM`;
   document.getElementById("receipt-min").textContent = `${receipt.min} USDC`;
