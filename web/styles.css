@@ -472,6 +472,10 @@ a.button {
   font-size: 0.92rem;
 }
 
+.measure { margin: 8px 0 28px; }
+.measure h2 { margin: 6px 0 10px; font-size: 1.45rem; }
+.measure p { margin: 0 0 10px; color: var(--secondary); }
+.measure-foot { margin-bottom: 0; }
 .notes { margin: 8px 0 42px; }
 .ids { margin: 8px 0 42px; }
 .compare { margin: 8px 0 18px; }

@@ -72,11 +72,18 @@
         </li>
       </ol>
 
+      <section class="panel measure" aria-label="Measured AXIS records">
+        <p class="result-kicker">Measured on AXIS mainnet</p>
+        <h2>73 failed calls in the published failure window</h2>
+        <p>From 2026-11-25 04:45:11 to 2026-12-25 23:09:42, <span class="mono">https://api.axis.markets/failures</span> returned 73 records. 38 of them carry code 709. AXIS uses 709 for NotFilled, and that code does not name an unbacked maker. 31 records have reason resources. That reason does not by itself prove an under-declared footprint.</p>
+        <p class="measure-foot"><a href="/proof">See the mainnet audit, the testnet book, and the contract tests</a></p>
+      </section>
+
       <section class="contracts" aria-label="Live contracts">
         <article>
           <p class="contract-role">This take</p>
           <h2>Backed</h2>
-          <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB">CBW5I5C25HLOR6HV3YSWL3XAYMIQZAO2VAAQG6W6A5PC6C4PCQOGBGHB</a>
+          <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK">CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK</a>
         </article>
         <article>
           <p class="contract-role">Order book</p>
@@ -94,5 +101,6 @@
 
     <script src="/freighter-api.js"></script>
     <script src="/site.js"></script>
+    <script src="/book.js"></script>
   </body>
 </html>

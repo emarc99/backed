@@ -24,7 +24,7 @@
       <section class="page-head">
         <p class="kicker">How it works</p>
         <h1>A listed order <em>can still fail to pay.</em></h1>
-        <p class="lede">AXIS keeps tokens in the maker account. An open order can stay listed after the maker spends the USDC or the allowance expires.</p>
+        <p class="lede">AXIS keeps tokens in the maker account. An open order can stay listed after the maker spends the USDC or the allowance expires. A FillOrKill that cannot fill returns 709 NotFilled and does not name the order.</p>
       </section>
 
       <ol class="journey how">
@@ -58,5 +58,6 @@
 
     <script src="/freighter-api.js"></script>
     <script src="/site.js"></script>
+    <script src="/book.js"></script>
   </body>
 </html>
