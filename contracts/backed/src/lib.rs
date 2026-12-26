@@ -1,92 +1,40 @@
 #![no_std]
 
-use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, log, token, Address, Env, IntoVal, Map,
-    Symbol, Vec,
+mod errors;
+mod math;
+mod types;
+pub(crate) mod verify;
+
+use soroban_sdk::{contract, contractimpl, token, Address, Env, IntoVal, Map, Symbol, Vec};
+
+pub use errors::TakeError;
+pub use types::{InspectionResult, Order, OrderKind, TradeDirection, TradeStep};
+
+use math::{limit_price_buy, limit_price_sell, MAX_HOPS, MAX_ORDERS};
+use types::DataKey;
+use verify::{
+    require_live_until, sell_limit_threshold, trust_if_classic, walk_buy, walk_sell,
 };
-
-const PRECISION: i128 = 1_000_000_000_000_000_000;
-const MAX_ORDERS: u32 = 20;
-
-#[contracttype]
-#[derive(Clone)]
-enum DataKey {
-    Axis,
-    Usdc,
-    Xlm,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Order {
-    pub amount: i128,
-    pub buying: Address,
-    pub expires: u64,
-    pub id: u128,
-    pub owner: Address,
-    pub price: i128,
-    pub selling: Address,
-}
-
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TradeDirection {
-    Sell = 1,
-    Buy = 2,
-}
-
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OrderKind {
-    Limit = 1,
-    Fill = 2,
-    FillOrKill = 3,
-}
-
-#[contracterror]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-pub enum TakeError {
-    InvalidAmount = 1,
-    EmptyOrders = 2,
-    DuplicateOrder = 3,
-    TooManyOrders = 4,
-    OrderMissing = 5,
-    WrongPair = 6,
-    WorsePrice = 7,
-    Unbacked = 8,
-    CannotFill = 9,
-    BelowMinimum = 10,
-    RemainderLeft = 11,
-}
 
 #[contract]
 pub struct Backed;
 
 #[contractimpl]
 impl Backed {
-    /// Store the AXIS contract and the USDC and XLM Stellar Asset Contracts.
-    /// These ids are fixed at deploy. The live AXIS id comes from the testnet API.
-    pub fn __constructor(env: Env, axis: Address, usdc: Address, xlm: Address) {
+    pub fn __constructor(env: Env, axis: Address, native_xlm: Address) {
         env.storage().instance().set(&DataKey::Axis, &axis);
-        env.storage().instance().set(&DataKey::Usdc, &usdc);
-        env.storage().instance().set(&DataKey::Xlm, &xlm);
+        env.storage().instance().set(&DataKey::NativeXlm, &native_xlm);
     }
 
     pub fn axis(env: Env) -> Address {
         env.storage().instance().get(&DataKey::Axis).unwrap()
     }
 
-    pub fn usdc(env: Env) -> Address {
-        env.storage().instance().get(&DataKey::Usdc).unwrap()
+    pub fn native_xlm(env: Env) -> Address {
+        env.storage().instance().get(&DataKey::NativeXlm).unwrap()
     }
 
-    pub fn xlm(env: Env) -> Address {
-        env.storage().instance().get(&DataKey::Xlm).unwrap()
-    }
-
-    /// Sell `sell_xlm_amount` of XLM for at least `min_usdc`, or move nothing.
-    /// A refusal names the order that could not pay or could not be used.
+    /// Sell a fixed XLM amount for at least `min_usdc` of the pair named by the listed orders.
     pub fn take(
         env: Env,
         trader: Address,
@@ -95,172 +43,527 @@ impl Backed {
         order_ids: Vec<u128>,
         live_until: u32,
     ) -> (i128, i128) {
-        trader.require_auth();
-
-        if sell_xlm_amount <= 0 || min_usdc <= 0 {
-            env.panic_with_error(TakeError::InvalidAmount);
-        }
-        if order_ids.is_empty() {
-            env.panic_with_error(TakeError::EmptyOrders);
-        }
         if order_ids.len() > MAX_ORDERS {
-            env.panic_with_error(TakeError::TooManyOrders);
+            errors::refuse(&env, 0, 0, 0, TakeError::TooManyOrders);
         }
-        reject_duplicates(&env, &order_ids);
+        let first = order_ids
+            .get(0)
+            .unwrap_or_else(|| errors::refuse(&env, 0, 0, 0, TakeError::EmptyOrders));
+        let axis = Self::axis(env.clone());
+        let order = verify::read_order(&env, &axis, first).unwrap_or_else(|| {
+            errors::refuse(&env, 0, 0, first, TakeError::OrderMissing);
+        });
+        Self::take_exact_in(
+            env,
+            trader,
+            order.buying,
+            order.selling,
+            sell_xlm_amount,
+            min_usdc,
+            order_ids,
+            live_until,
+        )
+    }
+
+    pub fn take_exact_in(
+        env: Env,
+        trader: Address,
+        selling: Address,
+        buying: Address,
+        sell_amount: i128,
+        min_out: i128,
+        order_ids: Vec<u128>,
+        live_until: u32,
+    ) -> (i128, i128) {
+        trader.require_auth();
+        if sell_amount <= 0 || min_out <= 0 {
+            errors::refuse(&env, 0, 0, 0, TakeError::InvalidAmount);
+        }
+        require_live_until(&env, live_until);
 
         let axis = Self::axis(env.clone());
-        let usdc = Self::usdc(env.clone());
-        let xlm = Self::xlm(env.clone());
+        let native = Self::native_xlm(env.clone());
+        trust_if_classic(&env, &buying, &native, &trader);
 
-        // A missing USDC trustline is opened in this same signature. An existing one is a no-op.
-        token::StellarAssetClient::new(&env, &usdc).trust(&trader);
-
-        let limit = limit_price(sell_xlm_amount, min_usdc);
-        let threshold = PRECISION
-            .checked_mul(PRECISION)
-            .unwrap()
-            .checked_div(limit)
-            .unwrap();
-
-        let usdc_token = token::Client::new(&env, &usdc);
-        let mut claimed: Map<Address, i128> = Map::new(&env);
-        let mut left = sell_xlm_amount;
-        let mut bought_total: i128 = 0;
-        let mut highest_price: i128 = 0;
-
-        for id in order_ids.iter() {
-            let order = read_order(&env, &axis, id).unwrap_or_else(|| {
-                refuse(&env, id, TakeError::OrderMissing);
-            });
-            if order.selling != usdc || order.buying != xlm {
-                refuse(&env, id, TakeError::WrongPair);
-            }
-            if order.price > threshold {
-                refuse(&env, id, TakeError::WorsePrice);
-            }
-
-            let (sold, bought) = fill_sell(left, order.amount, order.price);
-            if bought == 0 || sold == 0 {
-                refuse(&env, id, TakeError::CannotFill);
-            }
-
-            let already = claimed.get(order.owner.clone()).unwrap_or(0);
-            let need = already.checked_add(bought).unwrap();
-            let balance = usdc_token.balance(&order.owner);
-            let allowance = usdc_token.allowance(&order.owner, &axis);
-            if balance < need || allowance < need {
-                refuse(&env, id, TakeError::Unbacked);
-            }
-            claimed.set(order.owner.clone(), need);
-
-            left = left.checked_sub(sold).unwrap();
-            bought_total = bought_total.checked_add(bought).unwrap();
-            if order.price > highest_price {
-                highest_price = order.price;
-            }
-            if left == 0 {
-                break;
-            }
+        let mut claimed: Map<(Address, Address), i128> = Map::new(&env);
+        let walked = walk_sell(
+            &env,
+            &axis,
+            0,
+            &selling,
+            &buying,
+            sell_amount,
+            sell_limit_threshold(sell_amount, min_out),
+            &order_ids,
+            &mut claimed,
+        );
+        if walked.bought < min_out {
+            errors::refuse(&env, 0, 0, 0, TakeError::BelowMinimum);
         }
 
-        if left > 0 && !is_dust(left, highest_price) {
-            let last = order_ids.get(order_ids.len() - 1).unwrap();
-            refuse(&env, last, TakeError::CannotFill);
-        }
-        if bought_total < min_usdc {
+        let sold_bought = settle_trade(
+            &env,
+            &axis,
+            &trader,
+            TradeDirection::Sell,
+            sell_amount,
+            &selling,
+            &buying,
+            limit_price_sell(sell_amount, min_out),
+            &order_ids,
+            live_until,
+        );
+        if sold_bought.1 < min_out {
             env.panic_with_error(TakeError::BelowMinimum);
         }
+        sold_bought
+    }
 
-        // AXIS pulls the sold XLM with transfer_from. live_until is fixed by the caller so the
-        // signed authorization matches the approve call when the transaction lands.
-        if live_until <= env.ledger().sequence() {
-            env.panic_with_error(TakeError::InvalidAmount);
+    pub fn pay_exact_out(
+        env: Env,
+        trader: Address,
+        selling: Address,
+        buying: Address,
+        exact_out: i128,
+        max_in: i128,
+        order_ids: Vec<u128>,
+        live_until: u32,
+    ) -> (i128, i128) {
+        trader.require_auth();
+        if exact_out <= 0 || max_in <= 0 {
+            errors::refuse(&env, 0, 0, 0, TakeError::InvalidAmount);
         }
-        token::Client::new(&env, &xlm).approve(&trader, &axis, &sell_xlm_amount, &live_until);
+        require_live_until(&env, live_until);
 
-        let traded: (i128, i128, Option<u128>) = env.invoke_contract(
+        let axis = Self::axis(env.clone());
+        let native = Self::native_xlm(env.clone());
+        trust_if_classic(&env, &buying, &native, &trader);
+
+        let price = limit_price_buy(max_in, exact_out);
+        let mut claimed: Map<(Address, Address), i128> = Map::new(&env);
+        let walked = walk_buy(
+            &env,
             &axis,
-            &Symbol::new(&env, "trade"),
+            0,
+            &selling,
+            &buying,
+            exact_out,
+            max_in,
+            price,
+            &order_ids,
+            &mut claimed,
+        );
+        if walked.sold > max_in || walked.bought != exact_out {
+            errors::refuse(&env, 0, 0, 0, TakeError::BelowMinimum);
+        }
+
+        let sold_bought = settle_trade(
+            &env,
+            &axis,
+            &trader,
+            TradeDirection::Buy,
+            exact_out,
+            &selling,
+            &buying,
+            price,
+            &order_ids,
+            live_until,
+        );
+        if sold_bought.0 > max_in || sold_bought.1 != exact_out {
+            env.panic_with_error(TakeError::BelowMinimum);
+        }
+        sold_bought
+    }
+
+    pub fn swap_path(
+        env: Env,
+        direction: TradeDirection,
+        trader: Address,
+        selling: Address,
+        primary_amount: i128,
+        limit_amount: i128,
+        path: Vec<TradeStep>,
+        live_until: u32,
+    ) -> (i128, i128) {
+        trader.require_auth();
+        if primary_amount <= 0 || limit_amount <= 0 {
+            errors::refuse(&env, 0, 0, 0, TakeError::InvalidAmount);
+        }
+        require_live_until(&env, live_until);
+        let walked = inspect_steps(
+            &env,
+            direction,
+            &selling,
+            primary_amount,
+            limit_amount,
+            &path,
+        );
+        if let InspectionResult::Refused(hop, index, order_id, code) = walked {
+            let error = code_to_error(code);
+            errors::refuse(&env, hop, index, order_id, error);
+        }
+
+        let axis = Self::axis(env.clone());
+        let native = Self::native_xlm(env.clone());
+        let last = path.get(path.len() - 1).unwrap();
+        trust_if_classic(&env, &last.asset, &native, &trader);
+
+        let sell_token = token::Client::new(&env, &selling);
+        let prior = sell_token.allowance(&trader, &axis);
+        let spend = if direction == TradeDirection::Sell {
+            primary_amount
+        } else {
+            limit_amount
+        };
+        let approved = prior.checked_add(spend).unwrap();
+        sell_token.approve(&trader, &axis, &approved, &live_until);
+
+        let traded: (i128, i128) = env.invoke_contract(
+            &axis,
+            &Symbol::new(&env, "swap"),
             (
-                TradeDirection::Sell,
-                OrderKind::FillOrKill,
-                trader,
-                sell_xlm_amount,
-                xlm,
-                usdc,
-                limit,
-                order_ids,
-                0_u64,
-                0_u64,
+                direction,
+                trader.clone(),
+                selling.clone(),
+                primary_amount,
+                limit_amount,
+                path,
                 Option::<()>::None,
             )
                 .into_val(&env),
         );
 
-        if traded.2.is_some() {
-            env.panic_with_error(TakeError::RemainderLeft);
-        }
-        if traded.1 < min_usdc {
-            env.panic_with_error(TakeError::BelowMinimum);
-        }
-        (traded.0, traded.1)
+        restore_allowance(&env, &selling, &trader, &axis, prior, live_until, traded.0, approved);
+        traded
+    }
+
+    pub fn inspect_path(
+        env: Env,
+        direction: TradeDirection,
+        selling: Address,
+        primary_amount: i128,
+        limit_amount: i128,
+        path: Vec<TradeStep>,
+    ) -> InspectionResult {
+        inspect_steps(
+            &env,
+            direction,
+            &selling,
+            primary_amount,
+            limit_amount,
+            &path,
+        )
     }
 }
 
-fn reject_duplicates(env: &Env, order_ids: &Vec<u128>) {
-    let len = order_ids.len();
-    for i in 0..len {
-        let id = order_ids.get(i).unwrap();
-        for j in (i + 1)..len {
-            if order_ids.get(j).unwrap() == id {
-                refuse(env, id, TakeError::DuplicateOrder);
+fn code_to_error(code: u32) -> TakeError {
+    match code {
+        1 => TakeError::InvalidAmount,
+        2 => TakeError::EmptyOrders,
+        3 => TakeError::DuplicateOrder,
+        4 => TakeError::TooManyOrders,
+        5 => TakeError::OrderMissing,
+        6 => TakeError::WrongPair,
+        7 => TakeError::WorsePrice,
+        8 => TakeError::Unbacked,
+        9 => TakeError::CannotFill,
+        10 => TakeError::BelowMinimum,
+        11 => TakeError::RemainderLeft,
+        12 => TakeError::OrderExpired,
+        13 => TakeError::TooManyHops,
+        _ => TakeError::CannotFill,
+    }
+}
+
+fn inspect_steps(
+    env: &Env,
+    direction: TradeDirection,
+    selling: &Address,
+    primary_amount: i128,
+    limit_amount: i128,
+    path: &Vec<TradeStep>,
+) -> InspectionResult {
+    if path.is_empty() || path.len() > MAX_HOPS {
+        return InspectionResult::Refused(0, 0, 0, TakeError::TooManyHops as u32);
+    }
+    let axis = Backed::axis(env.clone());
+    let mut claimed: Map<(Address, Address), i128> = Map::new(env);
+    let mut total_orders = 0u32;
+    let mut hop_selling = selling.clone();
+    let mut amount_in = if direction == TradeDirection::Sell {
+        primary_amount
+    } else {
+        limit_amount
+    };
+    let mut bought = 0i128;
+    let mut first_sold = 0i128;
+
+    for hop in 0..path.len() {
+        let step = path.get(hop).unwrap();
+        total_orders = total_orders.saturating_add(step.orders.len());
+        if total_orders > MAX_ORDERS {
+            return InspectionResult::Refused(hop, 0, 0, TakeError::TooManyOrders as u32);
+        }
+        let walked = if direction == TradeDirection::Sell {
+            match try_walk_sell(env, &axis, hop, &hop_selling, &step.asset, amount_in, &step.orders, &mut claimed) {
+                Ok(walk) => walk,
+                Err(refusal) => return refusal,
             }
+        } else {
+            let exact_out = if hop + 1 == path.len() {
+                primary_amount
+            } else {
+                amount_in
+            };
+            match try_walk_buy(
+                env,
+                &axis,
+                hop,
+                &hop_selling,
+                &step.asset,
+                exact_out,
+                amount_in,
+                &step.orders,
+                &mut claimed,
+            ) {
+                Ok(walk) => walk,
+                Err(refusal) => return refusal,
+            }
+        };
+        if hop == 0 {
+            first_sold = walked.sold;
+        }
+        bought = walked.bought;
+        amount_in = walked.bought;
+        hop_selling = step.asset;
+    }
+
+    if direction == TradeDirection::Sell && bought < limit_amount {
+        return InspectionResult::Refused(path.len() - 1, 0, 0, TakeError::BelowMinimum as u32);
+    }
+    InspectionResult::Ok(
+        if direction == TradeDirection::Sell {
+            primary_amount
+        } else {
+            first_sold
+        },
+        bought,
+    )
+}
+
+fn try_walk_sell(
+    env: &Env,
+    axis: &Address,
+    hop: u32,
+    selling: &Address,
+    buying: &Address,
+    sell_amount: i128,
+    order_ids: &Vec<u128>,
+    claimed: &mut Map<(Address, Address), i128>,
+) -> Result<verify::Walk, InspectionResult> {
+    // inspect_path must not trap. Re-run the checks and convert the first failure.
+    if order_ids.is_empty() {
+        return Err(InspectionResult::Refused(hop, 0, 0, TakeError::EmptyOrders as u32));
+    }
+    // Use a dry walk by calling the same reader. walk_sell panics, so inspect uses a local copy.
+    inspect_sell(env, axis, hop, selling, buying, sell_amount, order_ids, claimed)
+}
+
+fn try_walk_buy(
+    env: &Env,
+    axis: &Address,
+    hop: u32,
+    selling: &Address,
+    buying: &Address,
+    exact_out: i128,
+    max_in: i128,
+    order_ids: &Vec<u128>,
+    claimed: &mut Map<(Address, Address), i128>,
+) -> Result<verify::Walk, InspectionResult> {
+    inspect_buy(env, axis, hop, selling, buying, exact_out, max_in, order_ids, claimed)
+}
+
+fn inspect_sell(
+    env: &Env,
+    axis: &Address,
+    hop: u32,
+    selling: &Address,
+    buying: &Address,
+    sell_amount: i128,
+    order_ids: &Vec<u128>,
+    claimed: &mut Map<(Address, Address), i128>,
+) -> Result<verify::Walk, InspectionResult> {
+    let mut left = sell_amount;
+    let mut bought_total = 0i128;
+    let mut sold_total = 0i128;
+    let mut highest = 0i128;
+    // No price floor on a hop: AXIS applies the path bound at the end. Still reject missing, wrong pair, expiry, unbacked.
+    for (index, id) in order_ids.iter().enumerate() {
+        let index = index as u32;
+        let Some(order) = verify::read_order(env, axis, id) else {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::OrderMissing as u32));
+        };
+        if order.selling != *buying || order.buying != *selling {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::WrongPair as u32));
+        }
+        if order.expires > 0 && order.expires <= env.ledger().timestamp() {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::OrderExpired as u32));
+        }
+        let (sold, bought) = math::fill_sell(left, order.amount, order.price);
+        if bought == 0 || sold == 0 {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::CannotFill as u32));
+        }
+        let key = (order.owner.clone(), order.selling.clone());
+        let already = claimed.get(key.clone()).unwrap_or(0);
+        let need = already.checked_add(bought).unwrap();
+        let token = token::Client::new(env, &order.selling);
+        if token.balance(&order.owner) < need || token.allowance(&order.owner, axis) < need {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::Unbacked as u32));
+        }
+        claimed.set(key, need);
+        left -= sold;
+        sold_total += sold;
+        bought_total += bought;
+        if order.price > highest {
+            highest = order.price;
+        }
+        if left == 0 {
+            break;
         }
     }
+    if left > 0 && !math::is_dust(left, highest) {
+        let last = order_ids.len() - 1;
+        let id = order_ids.get(last).unwrap();
+        return Err(InspectionResult::Refused(hop, last, id, TakeError::CannotFill as u32));
+    }
+    Ok(verify::Walk {
+        sold: sold_total,
+        bought: bought_total,
+        highest_price: highest,
+    })
 }
 
-fn read_order(env: &Env, axis: &Address, id: u128) -> Option<Order> {
-    env.invoke_contract(axis, &Symbol::new(env, "order"), (id,).into_val(env))
+fn inspect_buy(
+    env: &Env,
+    axis: &Address,
+    hop: u32,
+    selling: &Address,
+    buying: &Address,
+    exact_out: i128,
+    max_in: i128,
+    order_ids: &Vec<u128>,
+    claimed: &mut Map<(Address, Address), i128>,
+) -> Result<verify::Walk, InspectionResult> {
+    let mut need = exact_out;
+    let mut left_in = max_in;
+    let mut bought_total = 0i128;
+    let mut sold_total = 0i128;
+    for (index, id) in order_ids.iter().enumerate() {
+        let index = index as u32;
+        let Some(order) = verify::read_order(env, axis, id) else {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::OrderMissing as u32));
+        };
+        if order.selling != *buying || order.buying != *selling {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::WrongPair as u32));
+        }
+        if order.expires > 0 && order.expires <= env.ledger().timestamp() {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::OrderExpired as u32));
+        }
+        let (sold, bought) = math::fill_buy(need, order.amount, order.price, left_in);
+        if bought == 0 || sold == 0 {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::CannotFill as u32));
+        }
+        let key = (order.owner.clone(), order.selling.clone());
+        let already = claimed.get(key.clone()).unwrap_or(0);
+        let total = already.checked_add(bought).unwrap();
+        let token = token::Client::new(env, &order.selling);
+        if token.balance(&order.owner) < total || token.allowance(&order.owner, axis) < total {
+            return Err(InspectionResult::Refused(hop, index, id, TakeError::Unbacked as u32));
+        }
+        claimed.set(key, total);
+        need -= bought;
+        left_in -= sold;
+        sold_total += sold;
+        bought_total += bought;
+        if need == 0 {
+            break;
+        }
+    }
+    if need > 0 {
+        let last = order_ids.len().saturating_sub(1);
+        let id = order_ids.get(last).unwrap_or(0);
+        return Err(InspectionResult::Refused(hop, last, id, TakeError::CannotFill as u32));
+    }
+    Ok(verify::Walk {
+        sold: sold_total,
+        bought: bought_total,
+        highest_price: 0,
+    })
 }
 
-fn limit_price(sell_xlm_amount: i128, min_usdc: i128) -> i128 {
-    let scaled = min_usdc.checked_mul(PRECISION).unwrap();
-    let price = (scaled + sell_xlm_amount - 1) / sell_xlm_amount;
-    if price < 100 {
-        100
+fn settle_trade(
+    env: &Env,
+    axis: &Address,
+    trader: &Address,
+    direction: TradeDirection,
+    amount: i128,
+    selling: &Address,
+    buying: &Address,
+    price: i128,
+    order_ids: &Vec<u128>,
+    live_until: u32,
+) -> (i128, i128) {
+    let sell_token = token::Client::new(env, selling);
+    let prior = sell_token.allowance(trader, axis);
+    let spend = if direction == TradeDirection::Sell {
+        amount
     } else {
-        price
+        // Buy approves the price cap implied by the walk: amount is exact out, price is max in per out.
+        math::mul_div_ceil(amount, price, math::PRECISION)
+    };
+    let approved = prior.checked_add(spend).unwrap();
+    sell_token.approve(trader, axis, &approved, &live_until);
+
+    let traded: (i128, i128, Option<u128>) = env.invoke_contract(
+        axis,
+        &Symbol::new(env, "trade"),
+        (
+            direction,
+            OrderKind::FillOrKill,
+            trader.clone(),
+            amount,
+            selling.clone(),
+            buying.clone(),
+            price,
+            order_ids.clone(),
+            0_u64,
+            0_u64,
+            Option::<()>::None,
+        )
+            .into_val(env),
+    );
+    if traded.2.is_some() {
+        env.panic_with_error(TakeError::RemainderLeft);
+    }
+    restore_allowance(env, selling, trader, axis, prior, live_until, traded.0, approved);
+    (traded.0, traded.1)
+}
+
+fn restore_allowance(
+    env: &Env,
+    selling: &Address,
+    trader: &Address,
+    axis: &Address,
+    prior: i128,
+    live_until: u32,
+    sold: i128,
+    approved: i128,
+) {
+    let left = approved.checked_sub(sold).unwrap_or(prior);
+    if left != prior {
+        token::Client::new(env, selling).approve(trader, axis, &prior, &live_until);
     }
 }
 
-fn fill_sell(left: i128, amount: i128, price: i128) -> (i128, i128) {
-    let cost = mul_div_ceil(amount, price, PRECISION);
-    if left >= cost {
-        (cost, amount)
-    } else {
-        let bought = mul_div_floor(left, PRECISION, price);
-        let sold = mul_div_ceil(bought, price, PRECISION);
-        (sold, bought)
-    }
-}
-
-fn is_dust(amount: i128, price: i128) -> bool {
-    // Leftover XLM is dust when it cannot buy one USDC base unit at the maker price.
-    price > 0 && mul_div_floor(amount, PRECISION, price) == 0
-}
-
-fn mul_div_floor(a: i128, b: i128, denom: i128) -> i128 {
-    a.checked_mul(b).unwrap() / denom
-}
-
-fn mul_div_ceil(a: i128, b: i128, denom: i128) -> i128 {
-    let prod = a.checked_mul(b).unwrap();
-    (prod + denom - 1) / denom
-}
-
-fn refuse(env: &Env, order_id: u128, error: TakeError) -> ! {
-    log!(env, "backed refusal", order_id);
-    env.panic_with_error(error)
-}
-
-mod test;
+#[cfg(test)]
+mod tests;
