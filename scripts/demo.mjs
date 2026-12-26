@@ -31,7 +31,7 @@ const horizon = new Horizon.Server(deployment.horizonUrl);
 const server = new rpc.Server(deployment.rpcUrl);
 const api = new AxisApiClient(deployment.axisApi);
 
-const ORDER_USDC = 30_000_000n;
+const ORDER_USDC = 20_000_000n;
 const TAKE_USDC = 10_000_000n;
 const MAKER_PRICE = 4_300_000_000_000_000_000n;
 
@@ -169,26 +169,47 @@ async function setUsdcAllowance(keypair, amount) {
 }
 
 async function quoteDirect(amount) {
-  const quote = await api.quoteSell({
-    sellingAsset: "XLM",
-    buyingAsset: `USDC:${deployment.usdcIssuer}`,
-    amount: amount.toString(),
-    direct: true,
-  });
-  if (quote.status !== "success") {
-    throw new Error(`AXIS quote failed: ${quote.error ?? quote.status}. Check the AXIS demo app.`);
+  let last = null;
+  for (let i = 0; i < 8; i++) {
+    const quote = await api.quoteSell({
+      sellingAsset: "XLM",
+      buyingAsset: `USDC:${deployment.usdcIssuer}`,
+      amount: amount.toString(),
+      direct: true,
+    });
+    last = quote;
+    if (quote.status === "success") {
+      const direct = quote.paths.find((item) => item.path?.length === 1 && item.path[0].buying === deployment.usdc);
+      if (direct) return direct;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
   }
-  const direct = quote.paths.find((item) => item.path?.length === 1 && item.path[0].buying === deployment.usdc);
-  if (!direct) throw new Error("AXIS quote returned no direct USDC/XLM path. Check the AXIS demo app.");
-  return direct;
+  throw new Error(`AXIS quote failed: ${last?.error ?? last?.status ?? "unknown"}. Check the AXIS demo app.`);
 }
 
 async function fundMaker(maker) {
-  if ((await usdcBalance(maker.publicKey())) >= ORDER_USDC) return;
+  const held = await usdcBalance(maker.publicKey());
+  if (held >= ORDER_USDC) return;
   const makerClient = clientFor(maker);
   await makerClient.requote(deployment.usdc, deployment.xlm);
-  const fundAmount = 400_000_000n;
-  const fund = await quoteDirect(fundAmount);
+  const need = ORDER_USDC - held;
+  let fund = null;
+  let fundAmount = 0n;
+  for (const xlm of [8n, 5n, 4n, 2n, 1n]) {
+    const amount = xlm * 10_000_000n;
+    try {
+      const quoted = await quoteDirect(amount);
+      const bought = BigInt(quoted.bought ?? quoted.buyingAmount ?? 0);
+      if (bought >= need) {
+        fund = quoted;
+        fundAmount = amount;
+        break;
+      }
+    } catch {
+      // A smaller sell can still quote when the book cannot fill a larger one.
+    }
+  }
+  if (!fund) throw new Error("AXIS quote failed: Not enough liquidity on the DEX.. Check the AXIS demo app.");
   const { sequence } = await server.getLatestLedger();
   const [, bought] = await makerClient.sell({
     kind: OrderKind.Fill,
@@ -200,16 +221,18 @@ async function fundMaker(maker) {
     orders: fund.path[0].orders.map((id) => BigInt(id)),
     approve: { amount: fundAmount, liveUntil: sequence + APPROVAL_TTL_LEDGERS, asset: deployment.xlm },
   });
-  if (bought < ORDER_USDC) {
+  if ((await usdcBalance(maker.publicKey())) < ORDER_USDC) {
     throw new Error(`Maker received only ${bought} USDC base units. Check the AXIS demo app.`);
   }
 }
 
-async function existingMakerOrder(maker, sellXlm) {
-  const quote = await quoteDirect(sellXlm);
+async function existingMakerOrder(maker) {
+  const batch = await api.getOrders({ owner: maker.publicKey(), asset: deployment.usdc, limit: 100 });
+  const rows = Array.isArray(batch) ? batch : batch.orders ?? [];
   const reader = clientFor(maker);
-  for (const id of quote.path[0].orders) {
-    const order = await reader.order(BigInt(id));
+  for (const row of rows) {
+    if (row.status !== "ACTIVE") continue;
+    const order = await reader.order(BigInt(row.id));
     if (
       order &&
       order.owner === maker.publicKey() &&
@@ -347,21 +370,23 @@ try {
 
   const sellXlm = sellFor(TAKE_USDC, MAKER_PRICE);
   const makerClient = clientFor(maker);
-  const quoted = await quoteDirect(sellXlm);
-  const stale = [];
-  for (const id of quoted.path[0].orders) {
-    const order = await makerClient.order(BigInt(id));
-    if (order?.owner === maker.publicKey() && order.amount < TAKE_USDC * 2n) stale.push(order.id);
-  }
-  if (stale.length) await makerClient.cancel(maker.publicKey(), stale);
-
-  let orderId = await existingMakerOrder(maker, sellXlm);
+  // Post the maker order before asking for a direct quote. The rest of the book may be too thin to quote alone.
+  let orderId = await existingMakerOrder(maker);
   if (orderId) {
     const existing = await makerClient.order(orderId);
     await setUsdcAllowance(maker, existing.amount);
   } else {
     orderId = await postOrder(maker);
   }
+  const quoted = await quoteDirect(sellXlm);
+  const stale = [];
+  for (const id of quoted.path[0].orders) {
+    const order = await makerClient.order(BigInt(id));
+    if (order?.owner === maker.publicKey() && order.amount < TAKE_USDC * 2n && order.id !== orderId) {
+      stale.push(order.id);
+    }
+  }
+  if (stale.length) await makerClient.cancel(maker.publicKey(), stale);
   void orderId;
   // One base unit below the exact fill keeps the limit from rounding past the maker price.
   const minUsdc = TAKE_USDC - 1n;
@@ -391,12 +416,15 @@ try {
     ),
   );
 
+  const refuseReady = await waitForPreview(taker.publicKey(), sellXlm, minUsdc, maker.publicKey());
+  const refuseOrder = refuseReady.orders.find((order) => order.owner === maker.publicKey());
   const refusePrep = await prepareTake(taker.publicKey(), sellXlm, minUsdc);
   if (!refusePrep.ok) throw new Error(`Prepare refused before the allowance was cleared: ${JSON.stringify(refusePrep)}`);
   const refuseTx = await signPrepared(refusePrep, taker);
 
   await setUsdcAllowance(maker, 0n);
-  const refusedPreview = await waitForPreview(taker.publicKey(), sellXlm, minUsdc, maker.publicKey());
+  // The quote can drop an unbacked maker and list a worse price instead. The signed take still names the prepared order.
+  const refusedPreview = await previewTake(taker.publicKey(), sellXlm, minUsdc);
   if (refusedPreview.ok) throw new Error("Preview still accepted the take after the allowance was cleared");
 
   const beforeMaker = await balances(maker.publicKey());
@@ -404,6 +432,10 @@ try {
   const refused = await submitSigned(refuseTx);
   if (refused.result.status !== "FAILED") {
     throw new Error(`Expected the take to refuse on chain, got ${refused.result.status}: ${refused.hash}`);
+  }
+  const named = await backend("/result", { hash: refused.hash });
+  if (named.orderId !== refuseOrder.id) {
+    throw new Error(`On-chain refusal named ${named.orderId ?? "no order"}, expected ${refuseOrder.id}: ${JSON.stringify(named)}`);
   }
 
   const afterMaker = await balances(maker.publicKey());
@@ -423,8 +455,8 @@ try {
     JSON.stringify(
       {
         step: "refused",
-        orderId: refusedPreview.orderId,
-        reason: refusedPreview.reason,
+        orderId: named.orderId,
+        reason: named.reason ?? refusedPreview.reason,
         hash: refused.hash,
         explorer: `https://stellar.expert/explorer/testnet/tx/${refused.hash}`,
         balancesUnchanged: true,
@@ -434,8 +466,8 @@ try {
     ),
   );
 
-  const remaining = await clientFor(maker).order(BigInt(refusedPreview.orderId));
-  if (!remaining) throw new Error(`Order ${refusedPreview.orderId} disappeared before the allowance was restored`);
+  const remaining = await clientFor(maker).order(BigInt(refuseOrder.id));
+  if (!remaining) throw new Error(`Order ${refuseOrder.id} disappeared before the allowance was restored`);
   await setUsdcAllowance(maker, remaining.amount);
   const again = await prepareTake(taker.publicKey(), sellXlm, minUsdc);
   if (!again.ok) throw new Error(`Prepare refused after the allowance was restored: ${JSON.stringify(again)}`);

@@ -39,6 +39,8 @@ const ERRORS = {
   9: "cannot-fill",
   10: "below-minimum",
   11: "remainder-left",
+  12: "expired",
+  13: "too-many-hops",
 };
 
 async function liveAxis() {
@@ -129,50 +131,74 @@ export async function preview(body) {
   });
 }
 
-function orderIdFromSimulation(sim) {
-  const blobs = [];
-  if (sim.error) blobs.push(String(sim.error));
-  for (const event of sim.events ?? []) {
+function decodeDiagnostic(item) {
+  if (!item) return null;
+  if (typeof item === "string") {
     try {
-      blobs.push(typeof event === "string" ? event : JSON.stringify(event));
+      return xdr.DiagnosticEvent.fromXDR(item, "base64");
     } catch {
-      blobs.push(String(event));
+      return null;
     }
   }
-  const text = blobs.join("\n");
-  const named = text.match(/backed refusal[\s\S]{0,80}?(\d{2,})/);
-  if (named) return named[1];
+  if (item.event) return item;
   return null;
+}
+
+function refuseFromEvents(events) {
+  for (const item of events ?? []) {
+    const parsed = decodeDiagnostic(item);
+    if (!parsed) continue;
+    const event = parsed.event ?? parsed;
+    const body = event.body?.v0;
+    if (!body?.topics?.length) continue;
+    let topics;
+    try {
+      topics = body.topics.map((topic) => scValToNative(topic));
+    } catch {
+      continue;
+    }
+    if (topics[0] !== "refuse") continue;
+    let data;
+    try {
+      data = scValToNative(body.data);
+    } catch {
+      continue;
+    }
+    const orderId = Array.isArray(data) ? data[0] : null;
+    const code = Array.isArray(data) ? Number(data[1]) : null;
+    if (orderId === null || orderId === undefined) continue;
+    return {
+      hop: Number(topics[1] ?? 0),
+      index: Number(topics[2] ?? 0),
+      orderId: orderId.toString(),
+      code,
+    };
+  }
+  return null;
+}
+
+function orderIdFromSimulation(sim) {
+  return refuseFromEvents(sim.events)?.orderId ?? null;
 }
 
 function refusalFromSimulation(sim) {
   const text = sim.error ?? "";
   const events = JSON.stringify(sim.events ?? []);
-  const namedByBacked = events.includes("backed refusal") || events.includes(`"symbol":"take"`);
+  const named = refuseFromEvents(sim.events);
+  const namedByBacked = Boolean(named) || events.includes(`"symbol":"take"`) || events.includes(`"symbol":"take_exact_in"`);
   const codeMatch = text.match(/Error\(Contract, #(\d+)\)/);
   const code = codeMatch ? Number(codeMatch[1]) : null;
   const fromBacked = namedByBacked && code !== null && ERRORS[code] && !events.includes("transfer_from");
   return {
     ok: false,
     reason: fromBacked ? ERRORS[code] : "simulation-failed",
-    orderId: orderIdFromSimulation(sim),
+    orderId: named?.orderId ?? orderIdFromSimulation(sim),
     detail: text,
   };
 }
 
 function namedOrderFromDiagnostics(tx) {
-  const text = JSON.stringify(tx.diagnosticEventsXdr ?? [], (_, value) =>
-    typeof value === "bigint" ? value.toString() : value,
-  );
-  const logged = text.match(/backed refusal[\s\S]{0,120}?(\d{2,})/);
-  if (logged) return logged[1];
-  const take = text.match(/"symbol":"take"[\s\S]{0,500}?"u128":"(\d+)"/);
-  const ids = [...text.matchAll(/"symbol":"take"[\s\S]{0,800}?"vec":\[(.*?)\]/g)];
-  if (ids.length === 1) {
-    const found = [...ids[0][1].matchAll(/"u128":"(\d+)"/g)].map((match) => match[1]);
-    if (found.length === 1) return found[0];
-  }
-  return take ? take[1] : null;
+  return refuseFromEvents(tx.diagnosticEventsXdr)?.orderId ?? null;
 }
 
 function contractError(tx) {
@@ -194,16 +220,10 @@ export async function takeResult(body) {
       bought: value[1].toString(),
     };
   }
-  let orderId = namedOrderFromDiagnostics(tx);
-  let reason = ERRORS[contractError(tx)] ?? "refused";
-  if (body.trader && body.sellXlm && body.minUsdc) {
-    const checked = await preview(body);
-    if (!checked.ok && checked.orderId) {
-      orderId = checked.orderId;
-      reason = checked.reason ?? reason;
-    }
-  }
-  return { ok: false, status: "FAILED", reason, orderId };
+  const named = refuseFromEvents(tx.diagnosticEventsXdr);
+  const orderId = named?.orderId ?? null;
+  const reason = ERRORS[named?.code ?? contractError(tx)] ?? "refused";
+  return { ok: false, status: "FAILED", reason, orderId, hop: named?.hop ?? null, index: named?.index ?? null };
 }
 
 export async function prepare(body) {
@@ -238,7 +258,6 @@ export async function prepare(body) {
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) {
     const refusal = refusalFromSimulation(sim);
-    if (!refusal.orderId && checked.orders.length === 1) refusal.orderId = checked.orders[0].id;
     return refusal;
   }
 
