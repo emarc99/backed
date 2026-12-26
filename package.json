@@ -10,7 +10,8 @@
     "dev": "next dev",
     "build": "next build",
     "start:next": "next start",
-    "demo": "node scripts/demo.mjs"
+    "demo": "node scripts/demo.mjs",
+    "measure-book": "node scripts/measure-book.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

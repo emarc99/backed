@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { encodeJson, health, prepare, preview, readFreighter, takeResult } from "./handlers.mjs";
+import { measureBook } from "./measure.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,6 +27,10 @@ createServer(async (req, res) => {
   try {
     if (req.method === "GET" && req.url === "/health") {
       send(res, 200, await health());
+      return;
+    }
+    if (req.method === "GET" && req.url === "/book") {
+      send(res, 200, await measureBook());
       return;
     }
     if (req.method === "POST" && (req.url === "/preview" || req.url === "/prepare" || req.url === "/result")) {
@@ -58,7 +63,7 @@ createServer(async (req, res) => {
           const info = await stat(file);
           if (info.isFile()) {
             const ext = path.extname(file);
-            const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+            const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json" };
             const body = await readFile(file);
             res.writeHead(200, { "content-type": types[ext] ?? "application/octet-stream" });
             res.end(body);

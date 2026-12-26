@@ -19,6 +19,8 @@ const pages = {
   "take.js": "take.js",
   "makers.js": "makers.js",
   "receipt.js": "receipt.js",
+  "book.js": "book.js",
+  "book.json": "book.json",
 };
 
 export async function GET(_request, { params }) {
