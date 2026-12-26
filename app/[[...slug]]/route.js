@@ -21,6 +21,7 @@ const pages = {
   "receipt.js": "receipt.js",
   "book.js": "book.js",
   "book.json": "book.json",
+  "mainnet-audit.json": "mainnet-audit.json",
 };
 
 export async function GET(_request, { params }) {

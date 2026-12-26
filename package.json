@@ -11,7 +11,8 @@
     "build": "next build",
     "start:next": "next start",
     "demo": "node scripts/demo.mjs",
-    "measure-book": "node scripts/measure-book.mjs"
+    "measure-book": "node scripts/measure-book.mjs",
+    "measure-mainnet": "node scripts/measure-mainnet.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
