@@ -23,30 +23,37 @@
     <main>
       <section class="page-head">
         <p class="kicker">Proof</p>
-        <h1>Two hashes. <em>One fill, one refusal.</em></h1>
-        <p class="lede">These testnet transactions came from the no-wallet demo. The refusal failed after the maker allowance was set to zero, and the trade balances did not change.</p>
+        <h1>A staged route. <em>One refusal, one fill, one invoice.</em></h1>
+        <p class="lede">These testnet transactions came from the no-wallet demo, labeled there as a staged mechanism test. Backed is an exact-out checkout and a fault-isolating router for AXIS. The refusal named the second maker after that maker’s allowance was cleared, and the trade balances did not change.</p>
       </section>
 
       <section class="proof-grid">
-        <article class="panel" data-kind="filled">
-          <p class="result-kicker">Filled</p>
-          <h2>The signed XLM amount filled</h2>
-          <p class="mono hash">
-            <a href="https://stellar.expert/explorer/testnet/tx/48d50f0b57c26cef0d03fcd5d11419c242a09b5a613003c64c2c099094050109">48d50f0b57c26cef0d03fcd5d11419c242a09b5a613003c64c2c099094050109</a>
-          </p>
-        </article>
         <article class="panel" data-kind="refused">
           <p class="result-kicker">Refused</p>
-          <h2>The take refused and named the order</h2>
+          <h2>The two-maker take named index 1</h2>
           <p class="mono hash">
-            <a href="https://stellar.expert/explorer/testnet/tx/ee030a1497b335c34a9a77406377400100c3e14614d5cfb17c2a71e7eff1a63c">ee030a1497b335c34a9a77406377400100c3e14614d5cfb17c2a71e7eff1a63c</a>
+            <a href="https://stellar.expert/explorer/testnet/tx/a7c9fdf041df41b26f2bbb62a8236072b9f414e075d5faf306aaaf9266afc095">a7c9fdf041df41b26f2bbb62a8236072b9f414e075d5faf306aaaf9266afc095</a>
+          </p>
+        </article>
+        <article class="panel" data-kind="filled">
+          <p class="result-kicker">Filled</p>
+          <h2>Maker 1 filled the smaller take</h2>
+          <p class="mono hash">
+            <a href="https://stellar.expert/explorer/testnet/tx/2a46f00be4ea30251ec26d6060ae893fd0eff9a4df6f39cfaf6c37636b3c9a37">2a46f00be4ea30251ec26d6060ae893fd0eff9a4df6f39cfaf6c37636b3c9a37</a>
+          </p>
+        </article>
+        <article class="panel" data-kind="filled">
+          <p class="result-kicker">Exact USDC</p>
+          <h2>pay_exact_out bought 1 USDC</h2>
+          <p class="mono hash">
+            <a href="https://stellar.expert/explorer/testnet/tx/d3703e28fd06855a1a8ba07b5eee5b41903cffa15ee077edbd2f98bfe0129b37">d3703e28fd06855a1a8ba07b5eee5b41903cffa15ee077edbd2f98bfe0129b37</a>
           </p>
         </article>
       </section>
 
       <section class="panel measure">
         <p class="result-kicker">AXIS mainnet</p>
-        <h2>73 failed calls, and none of them is published as an unbacked maker</h2>
+        <h2>73 failed calls in the published window</h2>
         <p>Measured 2026-12-26 19:15:13 UTC from <span class="mono">https://api.axis.markets/failures?limit=500</span>. The window runs from 2026-11-25 04:45:11 to 2026-12-25 23:09:42. 38 records carry code 709. AXIS uses 709 for NotFilled on a FillOrKill trade or a swap. That code does not name the maker, and it does not prove the miss was an unbacked order. The sample swap <a class="mono" href="https://stellar.expert/explorer/public/tx/ebc480d0172e4fffd954306ab16968c82821c0c7548fd37df9c35cdb932f2e67">ebc480d0172e4fffd954306ab16968c82821c0c7548fd37df9c35cdb932f2e67</a> shows AXIS failing with contract error 709.</p>
         <p>31 records have reason resources: 25 trade, 5 update, and 1 requote. 26 of those ended as invokeHostFunctionTrapped, and 5 as invokeHostFunctionInsufficientRefundableFee. The API reason does not by itself prove an under-declared footprint. Four records name the AXIS contract itself: three 703 InsufficientAllowance, including <a class="mono" href="https://stellar.expert/explorer/public/tx/35677133a36e5d0515996ec22d605af7923df40aef2f1854a293eabd41f5ead0">35677133a36e5d0515996ec22d605af7923df40aef2f1854a293eabd41f5ead0</a> with 74 orders, and one 702 InsufficientBalance.</p>
         <p>At ledger 66204209, maker <span class="mono">GDQJ6ZIOEFMEB7P3FXOZ4OWJ2HLACVBHLW2DCJGVXEW56JNXJY3BEOHU</span> listed 265.273045 USDC across 25 orders, equal to the USDC allowance to AXIS. The USDC balance was 279.2347844. The same maker listed 1581.9755459 XLM across 20 orders, equal to the XLM allowance. The XLM balance was 1679.1719595. The mainnet USDC/XLM book listed 10 orders from that one maker. EURC, USDT0, and PYUSD trade against USDC. There is no direct XLM/EURC or XLM/PYUSD market.</p>
@@ -55,17 +62,17 @@
 
       <section class="panel measure">
         <p class="result-kicker">Testnet book</p>
-        <h2><span data-book="ordersLargerThanMakerCover">5</span> of <span data-book="listedOrders">6</span> listed USDC/XLM orders ask for more USDC than that maker can pay</h2>
-        <p>Measured <span data-book-time>2026-12-26 19:22:55 UTC</span>. The page remeasures the AXIS testnet USDC/XLM book and re-reads each maker’s USDC balance and allowance. <span data-book="makers">4</span> makers advertised <span data-book="advertisedUsdcDisplay">7.9221369</span> USDC. Those wallets could pay <span data-book="payableUsdcDisplay">0.096453</span> USDC. <span data-book="makersWhoseListedUsdcExceedsCover">3</span> makers list more USDC than they can pay. Three of the five short orders belong to the demo maker. The other two belong to makers whose allowance to AXIS is 0. A direct quote of 1.29 XLM did not fill at that read.</p>
-        <p>One listed order, <a class="mono" data-book-order href="https://stellar.expert/explorer/testnet/tx/dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed">192232582923772328096133592905809619232</a>, asks for <span data-book="example.listedDisplay">2</span> USDC. The order id is an AXIS id. The link opens the transaction that posted it. That maker is the demo account <a class="mono" data-book-owner href="https://stellar.expert/explorer/testnet/account/GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S">GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S</a>, and it holds <span data-book="example.balanceDisplay">0.6035899</span> USDC. The allowance to AXIS is <span data-book="example.allowanceDisplay">0</span> USDC.</p>
-        <p>The 17 contract tests cover a fill, a shared allowance, exact-out, a multi-hop refusal, and an inspection that names the unbacked order.</p>
+        <h2><span data-book="ordersLargerThanMakerCover">8</span> of <span data-book="listedOrders">11</span> listed USDC/XLM orders ask for more USDC than that maker can pay</h2>
+        <p>Measured <span data-book-time>2026-12-27 09:18:44 UTC</span>. The page remeasures the AXIS testnet USDC/XLM book and re-reads each maker’s USDC balance and allowance. <span data-book="makers">6</span> makers advertised <span data-book="advertisedUsdcDisplay">9.579615</span> USDC. Those wallets could pay <span data-book="payableUsdcDisplay">0.2530499</span> USDC. <span data-book="makersWhoseListedUsdcExceedsCover">4</span> makers list more USDC than they can pay. A direct quote of 1.29 XLM returned <span data-book="quote129Display">0.2035029</span> USDC at that read.</p>
+        <p>One listed order, <a class="mono" data-book-order href="https://stellar.expert/explorer/testnet/tx/dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed">192232582923772328096133592905809619232</a>, asks for <span data-book="example.listedDisplay">2</span> USDC. The order id is an AXIS id. The link opens the transaction that posted it. That maker is the demo account <a class="mono" data-book-owner href="https://stellar.expert/explorer/testnet/account/GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S">GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S</a>, and it holds <span data-book="example.balanceDisplay">1.4259928</span> USDC. The allowance to AXIS is <span data-book="example.allowanceDisplay">0</span> USDC.</p>
+        <p>The 23 contract tests cover a fill, a shared allowance, exact-out, a two-hop Buy walk, Buy swap argument order, and an inspection that names the unbacked order.</p>
         <p class="measure-foot">Remeasure with <span class="mono">npm run measure-book</span>.</p>
       </section>
 
       <section class="panel compare">
         <p class="result-kicker">Plain FillOrKill</p>
         <h2>AXIS returned 709 and did not name the order</h2>
-        <p>The same kind of cleared maker allowance. The trade failed on AXIS. The error event holds only 709 NotFilled.</p>
+        <p>A cleared maker allowance on a plain AXIS FillOrKill. The trade failed on AXIS. The error event holds only 709 NotFilled.</p>
         <p class="mono hash">
           <a href="https://stellar.expert/explorer/testnet/tx/378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9">378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9</a>
         </p>
@@ -74,7 +81,7 @@
       <section class="panel ids">
         <h2>Live ids</h2>
         <dl class="receipt-meta">
-          <div><dt>Backed</dt><dd class="mono"><a id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK">CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK</a></dd></div>
+          <div><dt>Backed</dt><dd class="mono"><a id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W">CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W</a></dd></div>
           <div><dt>AXIS</dt><dd class="mono"><a id="axis-id" href="https://stellar.expert/explorer/testnet/contract/CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS">CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS</a></dd></div>
           <div><dt>USDC</dt><dd class="mono"><a id="usdc-id" href="https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA">CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA</a></dd></div>
           <div><dt>XLM</dt><dd class="mono"><a id="xlm-id" href="https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC">CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC</a></dd></div>

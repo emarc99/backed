@@ -1,22 +1,24 @@
 # Backed
 
-A take on AXIS testnet fills the signed XLM amount in full, or the contract refuses and names the order that could not pay. Tokens stay in the maker and taker accounts. The take never rests as a new order.
+Backed is an exact-out checkout and a fault-isolating router for AXIS on Stellar testnet. A take fills the signed amount, or the contract refuses and names the order that could not pay. Tokens stay in the maker and taker accounts. The take never rests as a new order.
 
-Backed is for a shop that must turn a fixed amount of XLM into USDC. A partial fill leaves the shop short, and a resting order leaves the XLM unsold.
+A shop can sell a fixed XLM amount, or pay an exact USDC invoice. A partial fill leaves the shop short, and a resting order leaves the payment open.
 
 ## How it works
 
 ```mermaid
 flowchart TD
     Page["Page · Freighter on testnet"] -->|"POST /preview"| Preview
-    Demo["npm run demo · keys in .env"] -->|"POST /preview"| Preview
+    Demo["npm run demo · staged mechanism test"] -->|"POST /preview"| Preview
 
-    subgraph Backend["Node backend · server/index.mjs · no signing key"]
-        Preview["preview"] --> Quote["AXIS quote · direct USDC/XLM"]
+    subgraph Backend["Node backend · no signing key"]
+        Preview["preview"] --> Quote["AXIS quote · sell or exact USDC"]
         Quote --> Read["Read order, maker USDC balance, allowance to AXIS"]
         Read --> Backed{"Listed makers can pay this fill?"}
+        Backed -->|"poisoned order, remainder can fill"| Evict["Drop that order and check again"]
         Backed -->|"no"| Named["Preview refused · name the order id"]
-        Backed -->|"yes"| Prepare["POST /prepare · simulate take"]
+        Evict --> Backed
+        Backed -->|"yes"| Prepare["POST /prepare · simulate take or pay_exact_out"]
         Prepare --> Unsigned["Unsigned XDR"]
     end
 
@@ -26,32 +28,30 @@ flowchart TD
     Freighter --> Submit["Submit to Soroban testnet"]
     Local --> Submit
 
-    subgraph Take["Backed contract · take"]
+    subgraph Take["Backed contract"]
         Submit --> Auth["trader.require_auth"]
-        Auth --> Trust["USDC trust if the trader is a classic account"]
-        Trust --> Walk["Walk listed order ids · at most 20"]
+        Auth --> Walk["Walk listed order ids · at most 20"]
         Walk --> Funds{"Balance and allowance cover this claim?"}
-        Funds -->|"no"| Refuse["Publish refuse · name the order · no transfer"]
-        Funds -->|"yes"| Approve["Approve XLM to AXIS"]
-        Approve --> Trade["AXIS trade · FillOrKill · Sell"]
-        Trade --> Min{"Bought USDC meets min_usdc?"}
-        Min -->|"no"| Revert["Revert"]
-        Min -->|"yes"| Fill["Return sold and bought"]
+        Funds -->|"no"| Refuse["Publish refuse · name hop and order · no transfer"]
+        Funds -->|"yes"| Trade["AXIS FillOrKill · sell or exact out"]
+        Trade --> Limit{"Fill meets the signed limit?"}
+        Limit -->|"no"| Revert["Revert"]
+        Limit -->|"yes"| Fill["Return sold and bought"]
     end
 
     Fill --> Result["POST /result · Filled"]
     Refuse --> ResultRefuse["POST /result · Refused · order id"]
 ```
 
-**Preview (`POST /preview`).** The page and the demo both send the trader, the XLM amount, and the minimum USDC. The backend quotes AXIS for a direct USDC/XLM path, then re-reads each listed order, the maker USDC balance, and the allowance to AXIS. One allowance backs every order that maker has selling USDC. Earlier orders in the list consume that allowance first. If a maker cannot pay, preview names that order and the wallet stays closed.
+**Preview (`POST /preview`).** Sell mode quotes a direct USDC/XLM path for a fixed XLM amount. Invoice mode quotes a direct path for an exact USDC amount. The backend re-reads each listed order, the maker USDC balance, and the allowance to AXIS. One allowance backs every order that maker has selling USDC. If a listed order is missing, on the wrong pair, expired, duplicated, or unbacked, and the remaining orders can still meet the signed limit, preview drops that order. If the remainder cannot fill, preview names the order and the wallet stays closed.
 
-**Prepare (`POST /prepare`).** The backend simulates `take` and returns the unsigned transaction. The page asks Freighter to sign. The demo signs with the local key. Neither path gives the server a signing key.
+**Prepare (`POST /prepare`).** Sell mode simulates `take`. Invoice mode simulates `pay_exact_out`. The page asks Freighter to sign. The demo signs with the local key. Neither path gives the server a signing key.
 
-**Take.** The contract checks the same list again. A missing order, the wrong pair, a worse price, an expired order, or a maker who cannot pay is refused before any transfer. The refusal publishes a `refuse` event with the hop, the order index, the order id, and the error code, then traps. A release WASM is built with `debug-assertions = false`, so a `log!` line is not available to name the order. A take that can fill opens a missing USDC trustline for a classic account, approves the XLM AXIS will pull, and calls AXIS `trade` as `FillOrKill`. The bought USDC must meet the minimum. Tokens stay in the maker and taker accounts. The take never rests as a new order.
+**Contract.** `take` requires the first order to buy native XLM, then sells that XLM through `take_exact_in`. `pay_exact_out` buys an exact USDC amount and spends no more than the signed maximum XLM. The walker re-reads each listed order. A missing order, the wrong pair, a worse price, an expired order, a duplicate, or a maker who cannot pay is refused before any transfer. The refusal publishes a `refuse` event with the hop, the order index, the order id, and the error code, then traps. A release WASM is built with `debug-assertions = false`, so a `log!` line is not available to name the order.
 
-**Result (`POST /result`).** After the transaction lands, the page reads the sold and bought amounts, or the order id from the `refuse` event. If the book moved after preview, the page shows that on-chain result.
+`swap_path` passes AXIS `swap` the selling amount and then the buying amount. On Buy, those are the maximum in and the exact out. A multi-hop Buy walk starts at the last hop. `inspect_path` returns the first refused hop and order without trapping, and it rejects a repeated order id.
 
-The same contract also exposes `take_exact_in`, `pay_exact_out`, `swap_path`, and `inspect_path`. `inspect_path` returns the first refused hop and order without trapping.
+**Result (`POST /result`).** After the transaction lands, the page reads the sold and bought amounts, or the order id from the `refuse` event.
 
 ## What AXIS already does
 
@@ -61,9 +61,9 @@ The AXIS quote already prefers backed liquidity. That quote is a hint.
 
 ## What Backed adds
 
-`take` re-reads each listed order, the maker USDC balance, and the maker allowance to AXIS. One allowance backs every order that maker has selling USDC. Earlier orders in the list consume that allowance first. If the remainder cannot pay, the contract refuses before any transfer and names that order. A missing order, the wrong pair, or a price worse than the limit from the signed XLM amount and the minimum USDC is refused the same way.
+The contract re-reads each listed order, the maker balance, and the maker allowance to AXIS. Earlier orders in the list consume that allowance first. If the remainder cannot pay, the contract refuses before any transfer and names that order.
 
-The same signature opens a missing USDC trustline, grants the XLM allowance AXIS needs, and calls AXIS `trade` as `FillOrKill`. If the bought USDC is below the minimum, the take reverts. A `FillOrKill` sell counts as filled when the leftover XLM cannot buy one base unit of USDC. That leftover stays with the trader. The contract holds no tokens.
+The same signature can open a missing trustline for a classic account, grant the allowance AXIS needs, and call AXIS as `FillOrKill`. If the fill misses the signed limit, the take reverts. The contract holds no tokens.
 
 The backend re-reads the same balances before the wallet opens. The contract check is the one that moves or refuses funds.
 
@@ -92,26 +92,26 @@ AXIS mainnet markets at that read were XLM/USDC, USDT0/USDC, USDC/EURC, XLM/Solv
 
 ## Testnet book
 
-`npm run measure-book` lists the active AXIS testnet USDC/XLM orders, then re-reads each maker’s USDC balance and allowance to AXIS. The measurement on 26 December 2026 at 19:22:55 UTC:
+`npm run measure-book` lists the active AXIS testnet USDC/XLM orders, then re-reads each maker’s USDC balance and allowance to AXIS. The measurement on 27 December 2026 at 09:18:44 UTC:
 
 | Count | Value |
 | --- | --- |
-| Listed orders | 6 |
-| Makers | 4 |
-| Orders that list more USDC than that maker can pay | 5 |
-| Makers whose listed USDC exceeds what they can pay | 3 |
-| Advertised USDC | 7.9221369 |
-| USDC those makers can pay | 0.096453 |
-| Quote for 1.29 XLM | no direct quote |
-| Contract tests | 17 |
+| Listed orders | 11 |
+| Makers | 6 |
+| Orders that list more USDC than that maker can pay | 8 |
+| Makers whose listed USDC exceeds what they can pay | 4 |
+| Advertised USDC | 9.579615 |
+| USDC those makers can pay | 0.2530499 |
+| Quote for 1.29 XLM | 0.2035029 |
+| Contract tests | 23 |
 
-Three of those five short orders belong to the demo maker `GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S`. The other two belong to makers whose allowance to AXIS is 0. One listed order, `192232582923772328096133592905809619232`, asks for 2 USDC. That id is an AXIS order id. The transaction that posted it is [`dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed`](https://stellar.expert/explorer/testnet/tx/dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed). The demo maker holds 0.6035899 USDC, and the allowance to AXIS is 0. The book changes. The proof page remeasures when it opens. The 17 tests are in `contracts/backed/src/tests/mod.rs`.
+One listed order, `192232582923772328096133592905809619232`, asks for 2 USDC. That id is an AXIS order id. The transaction that posted it is [`dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed`](https://stellar.expert/explorer/testnet/tx/dec5511015a47cab7f260b5f674a17c3684c3226872a53f840c2b8a5551756ed). At that read the demo maker `GD2LZ7JUT7L3KOKN5S5PB6AMQH3FDDUJ6GCSOVM2IU6UTCRR55Y44U4S` held 1.4259928 USDC, and the allowance to AXIS was 0. The book changes. The proof page remeasures when it opens. The 23 tests are in `contracts/backed/src/tests/`.
 
 ## Live ids
 
 | Item | Id |
 | --- | --- |
-| Backed | `CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK` |
+| Backed | `CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W` |
 | AXIS testnet | `CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS` |
 | USDC SAC | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | XLM SAC | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
@@ -121,18 +121,19 @@ The wallet guide and the contract-client page still hardcode `CAVICL644SJP472RBL
 
 ## Proof
 
-`npm run demo` produced these testnet transactions on the current contract:
+`npm run demo` is a staged mechanism test. On this contract it produced:
 
-- Fill: [`48d50f0b57c26cef0d03fcd5d11419c242a09b5a613003c64c2c099094050109`](https://stellar.expert/explorer/testnet/tx/48d50f0b57c26cef0d03fcd5d11419c242a09b5a613003c64c2c099094050109)
-- Refusal: [`ee030a1497b335c34a9a77406377400100c3e14614d5cfb17c2a71e7eff1a63c`](https://stellar.expert/explorer/testnet/tx/ee030a1497b335c34a9a77406377400100c3e14614d5cfb17c2a71e7eff1a63c)
+- Two-maker refusal, index 1: [`a7c9fdf041df41b26f2bbb62a8236072b9f414e075d5faf306aaaf9266afc095`](https://stellar.expert/explorer/testnet/tx/a7c9fdf041df41b26f2bbb62a8236072b9f414e075d5faf306aaaf9266afc095)
+- Smaller fill against maker 1: [`2a46f00be4ea30251ec26d6060ae893fd0eff9a4df6f39cfaf6c37636b3c9a37`](https://stellar.expert/explorer/testnet/tx/2a46f00be4ea30251ec26d6060ae893fd0eff9a4df6f39cfaf6c37636b3c9a37)
+- Exact-USDC `pay_exact_out`: [`d3703e28fd06855a1a8ba07b5eee5b41903cffa15ee077edbd2f98bfe0129b37`](https://stellar.expert/explorer/testnet/tx/d3703e28fd06855a1a8ba07b5eee5b41903cffa15ee077edbd2f98bfe0129b37)
 
-The refusal failed on chain after the maker USDC allowance to AXIS was set to 0. The diagnostic events include a `refuse` event that names order `184025059815171958968500057005896939877` and error `8`. The trade balances matched the balances from immediately before that take. The taker paid only the network fee.
+The refusal was prepared while both staged makers were backed. Maker 2’s USDC allowance to AXIS was then set to 0, and the signed take failed on chain. `/result` named order `20041536739837946540645210517035837282` at index 1 with error `8`. The trade balances matched the balances from immediately before that take. The taker paid only the network fee.
 
-A plain AXIS `FillOrKill`, after the maker allowance was set to 0, failed with `709 NotFilled` and did not name the order:
+After that refusal, preview of the same two-order route dropped maker 2. Maker 1 alone could not cover that route. A smaller take then filled against maker 1. `pay_exact_out` bought exactly 1 USDC.
+
+A plain AXIS `FillOrKill`, after a maker allowance was set to 0, failed with `709 NotFilled` and did not name the order:
 
 - FillOrKill: [`378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9`](https://stellar.expert/explorer/testnet/tx/378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9)
-
-`npm run fill-or-kill-miss` posts a maker order, prepares the `FillOrKill` while that maker can pay, clears the maker allowance, and submits the signed trade. The AXIS client stops a failed simulation before submit, so the recorded hash is the trade that landed and failed. The error event holds only `709`.
 
 ## Run
 
@@ -143,18 +144,15 @@ npm install
 npm start
 ```
 
-The live site is `https://backed-hazel.vercel.app`. A visitor can open it and preview the makers without a wallet and without this machine. Signing still needs Freighter on testnet. Locally, run `npm start` and open `http://127.0.0.1:8787`. The landing page starts the take. `/take` sets the XLM amount and the minimum USDC. `/makers` shows the orders the take would fill, or the order id that cannot pay. Connect Freighter on testnet, then sign. `/receipt` shows the fill or the refusal. `/how` and `/proof` explain the check and the recorded hashes. The pages have no signing key. If Freighter is missing, the page says to install Freighter and switch it to testnet.
+The live site is `https://backed-hazel.vercel.app`. Locally, run `npm start` and open `http://127.0.0.1:8787`. `/take` sets a fixed XLM sell or an exact USDC invoice. `/makers` shows the orders the take would fill, any order dropped because it could not pay, or the order id that stops the take. Connect Freighter on testnet, then sign. `/receipt` shows the fill or the refusal. `/how` and `/proof` explain the check and the recorded hashes. The pages have no signing key.
 
-The page starts at 1.29 XLM for at least 0.2 USDC. Preview reads the live quote. The book changes. If preview names a worse price or an order that cannot pay, lower the minimum USDC or the sell amount until the listed makers can pay.
+`npm run demo` needs no wallet. It starts the backend if none is running, funds two makers, prepares a two-order take while both are backed, clears maker 2’s allowance, and requires `/result` to name that order at index 1. It then evicts maker 2 and fills a smaller take against maker 1, and runs one exact-USDC `pay_exact_out`. On the first run it writes `MAKER_SECRET`, `MAKER2_SECRET`, and `TAKER_SECRET` into `.env`. Git ignores `.env`.
 
-`npm run demo` needs no wallet. It starts the backend if none is running, funds a maker and a taker, fills, sets the maker allowance to 0, refuses the same take, then restores the allowance and fills again. The refused transaction is read back through `/result`, and the demo fails if that result does not name the same order. On the first run it writes `MAKER_SECRET` and `TAKER_SECRET` into `.env`. Those values are generated on the machine. Git ignores `.env`. `BACKED_URL` defaults to `http://127.0.0.1:8787`.
-
-Vercel serves the same pages and the same `/health`, `/preview`, `/prepare`, `/result`, and `/book` paths from the Next.js app. The build command is `npm run build`. Local judges can keep using `npm start` and `npm run demo`. The pages still have no signing key.
-
-Local contract tests, 17 of them:
+Vercel serves the same pages and the same `/health`, `/preview`, `/prepare`, `/result`, and `/book` paths. The build command is `npm run build`.
 
 ```bash
 cargo test
+npm test
 ```
 
 Remeasure the live books:
@@ -168,20 +166,21 @@ npm run measure-mainnet
 
 This build is testnet only. Testnet USDC for the demo comes from selling XLM on AXIS. If the book cannot fill, the demo stops and points at the AXIS demo app.
 
-AXIS may skip an unbacked maker in the quote. Backed still checks the orders the quote returns. If the book moves between preview and submit, the page shows the on-chain result. A timeout is unconfirmed. Check the transaction hash before submitting again.
+AXIS may skip an unbacked maker in the quote. Backed still checks the orders it is given. If the book moves between preview and submit, the page shows the on-chain result.
 
-A refused take still pays the network fee. USDC balances, and the maker XLM balance, stay where they were.
+A refused take still pays the network fee. USDC balances, and the maker XLM balances, stay where they were.
 
 ## Submission
 
-Backed is for a shop that must turn a fixed XLM amount into at least a set USDC amount. A partial fill leaves the shop short, and a resting order leaves the XLM unsold. The take fills in full, or the contract refuses and names the order that could not pay.
+Backed is an exact-out checkout and a fault-isolating router for AXIS. The take fills in full, or the contract refuses and names the order that could not pay.
 
-- Contract: `CDHVLXA6SCY7ADT2CT6NAPC3X56ZVGN2ESP3WKIZ7I6DFJU3EP3PK3QK`
-- Fill: `48d50f0b57c26cef0d03fcd5d11419c242a09b5a613003c64c2c099094050109`
-- Refusal: `ee030a1497b335c34a9a77406377400100c3e14614d5cfb17c2a71e7eff1a63c`
+- Contract: `CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W`
+- Refusal: `a7c9fdf041df41b26f2bbb62a8236072b9f414e075d5faf306aaaf9266afc095`
+- Fill: `2a46f00be4ea30251ec26d6060ae893fd0eff9a4df6f39cfaf6c37636b3c9a37`
+- Exact USDC: `d3703e28fd06855a1a8ba07b5eee5b41903cffa15ee077edbd2f98bfe0129b37`
 - Plain FillOrKill, 709 NotFilled: `378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9`
 - Live site: `https://backed-hazel.vercel.app`
 - Judge path: `npm install` and `npm run demo`
 - AXIS mainnet failures in the published window: 73 records, 38 with code 709, 31 with reason resources
-- Contract tests: 17
+- Contract tests: 23
 - License: MIT

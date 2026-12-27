@@ -170,7 +170,7 @@ export async function measureBook() {
     payableUsdcDisplay: display(payable),
     quote129: bought ? String(bought) : null,
     quote129Display: bought ? display(bought) : null,
-    contractTests: 17,
+    contractTests: 23,
     example: example
       ? {
           ...example,
