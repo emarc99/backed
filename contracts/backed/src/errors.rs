@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, symbol_short, Env};
+use soroban_sdk::{contracterror, contractevent, Env};
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,13 +19,45 @@ pub enum TakeError {
     TooManyHops = 13,
 }
 
-/// Publish the refused hop, order index, order id, and error before the trap.
+/// Survives in a failed transaction's diagnostic events.
 /// `log!` is compiled out of a release WASM (`debug-assertions = false`).
-/// A contract event stays in the failed transaction's diagnostic events.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refuse {
+    #[topic]
+    pub hop_index: u32,
+    #[topic]
+    pub order_index: u32,
+    pub order_id: u128,
+    pub code: u32,
+}
+
 pub fn refuse(env: &Env, hop_index: u32, order_index: u32, order_id: u128, error: TakeError) -> ! {
-    env.events().publish(
-        (symbol_short!("refuse"), hop_index, order_index),
-        (order_id, error as u32),
-    );
+    Refuse {
+        hop_index,
+        order_index,
+        order_id,
+        code: error as u32,
+    }
+    .publish(env);
     env.panic_with_error(error)
+}
+
+pub fn code_to_error(code: u32) -> TakeError {
+    match code {
+        1 => TakeError::InvalidAmount,
+        2 => TakeError::EmptyOrders,
+        3 => TakeError::DuplicateOrder,
+        4 => TakeError::TooManyOrders,
+        5 => TakeError::OrderMissing,
+        6 => TakeError::WrongPair,
+        7 => TakeError::WorsePrice,
+        8 => TakeError::Unbacked,
+        9 => TakeError::CannotFill,
+        10 => TakeError::BelowMinimum,
+        11 => TakeError::RemainderLeft,
+        12 => TakeError::OrderExpired,
+        13 => TakeError::TooManyHops,
+        _ => TakeError::CannotFill,
+    }
 }

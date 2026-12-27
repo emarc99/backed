@@ -10,6 +10,7 @@
     "dev": "next dev",
     "build": "next build",
     "start:next": "next start",
+    "test": "cargo test",
     "demo": "node scripts/demo.mjs",
     "measure-book": "node scripts/measure-book.mjs",
     "measure-mainnet": "node scripts/measure-mainnet.mjs"

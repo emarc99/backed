@@ -80,7 +80,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                 },
                 {
-                  "i128": "5000000"
+                  "i128": "20000000"
                 }
               ]
             }
@@ -106,7 +106,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
-                  "i128": "5000000"
+                  "i128": "20000000"
                 },
                 {
                   "u32": 10000
@@ -293,7 +293,7 @@
                 "map": [
                   {
                     "key": {
-                      "u128": "9"
+                      "u128": "7"
                     },
                     "val": {
                       "map": [
@@ -302,7 +302,7 @@
                             "symbol": "amount"
                           },
                           "val": {
-                            "i128": "5000000"
+                            "i128": "20000000"
                           }
                         },
                         {
@@ -326,7 +326,7 @@
                             "symbol": "id"
                           },
                           "val": {
-                            "u128": "9"
+                            "u128": "7"
                           }
                         },
                         {
@@ -497,7 +497,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "5000000"
+                      "i128": "20000000"
                     }
                   },
                   {
@@ -541,7 +541,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "5000000"
+                      "i128": "20000000"
                     }
                   },
                   {
@@ -927,12 +927,22 @@
               }
             ],
             "data": {
-              "vec": [
+              "map": [
                 {
-                  "u128": "9"
+                  "key": {
+                    "symbol": "code"
+                  },
+                  "val": {
+                    "u32": 3
+                  }
                 },
                 {
-                  "u32": 9
+                  "key": {
+                    "symbol": "order_id"
+                  },
+                  "val": {
+                    "u128": "7"
+                  }
                 }
               ]
             }
