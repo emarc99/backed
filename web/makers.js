@@ -10,6 +10,7 @@ const refusalCopy = {
   "invalid-amount": "Enter amounts above zero.",
   "empty-orders": "The quote listed no orders.",
   "duplicate-order": "The quote repeated an order.",
+  expired: "has expired.",
   "too-many-orders": "The quote listed more orders than one take can use.",
   missing: "is no longer on the book.",
   "wrong-pair": "is not a USDC/XLM order.",

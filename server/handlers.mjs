@@ -14,7 +14,7 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { previewBuy, previewOrders, previewWithEviction } from "./backing.mjs";
+import { inspectListed, previewBuy, previewOrders, previewWithEviction } from "./backing.mjs";
 
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -148,12 +148,6 @@ async function listedOrders(ids) {
   return { ok: true, orders, balances };
 }
 
-function inspectListed(order) {
-  if (order.missing) return { ok: false, reason: "missing", orderId: order.id };
-  if (order.wrongPair) return { ok: false, reason: "wrong-pair", orderId: order.id };
-  return null;
-}
-
 export async function preview(body) {
   const mode = modeOf(body);
   await liveAxis();
@@ -177,6 +171,8 @@ export async function preview(body) {
 
   const listed = await listedOrders(ids);
   if (!listed.ok) return listed;
+  const { closeTime } = await server.getLatestLedger();
+  const now = BigInt(closeTime);
 
   const evict = shouldEvict(body);
   if (mode === "invoice") {
@@ -184,10 +180,8 @@ export async function preview(body) {
     const maxXlm = BigInt(body.maxXlm);
     if (exactUsdc <= 0n || maxXlm <= 0n) return { ok: false, reason: "invalid-amount" };
     return previewWithEviction((orders) => {
-      for (const order of orders) {
-        const bad = inspectListed(order);
-        if (bad) return bad;
-      }
+      const bad = inspectListed(orders, now);
+      if (bad) return bad;
       return previewBuy({
         orders,
         exactUsdc,
@@ -202,10 +196,8 @@ export async function preview(body) {
   const minUsdc = BigInt(body.minUsdc);
   if (sellXlm <= 0n || minUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
   return previewWithEviction((orders) => {
-    for (const order of orders) {
-      const bad = inspectListed(order);
-      if (bad) return bad;
-    }
+    const bad = inspectListed(orders, now);
+    if (bad) return bad;
     return previewOrders({
       orders,
       sellXlm,

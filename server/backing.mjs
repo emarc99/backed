@@ -162,6 +162,21 @@ const EVICTABLE = new Set([
   "duplicate-order",
 ]);
 
+export function inspectListed(orders, now) {
+  const seen = new Set();
+  for (const order of orders) {
+    if (order.missing) return { ok: false, reason: "missing", orderId: order.id };
+    if (order.wrongPair) return { ok: false, reason: "wrong-pair", orderId: order.id };
+    const expires = BigInt(order.expires ?? 0);
+    if (expires > 0n && expires <= now) {
+      return { ok: false, reason: "expired", orderId: order.id };
+    }
+    if (seen.has(order.id)) return { ok: false, reason: "duplicate-order", orderId: order.id };
+    seen.add(order.id);
+  }
+  return null;
+}
+
 export function previewWithEviction(run, orders, evict) {
   let current = orders;
   const evicted = [];
@@ -171,10 +186,12 @@ export function previewWithEviction(run, orders, evict) {
     if (!evict || !result.orderId || !EVICTABLE.has(result.reason)) {
       return { ...result, evicted };
     }
-    const next = current.filter((order) => order.id !== result.orderId);
-    if (next.length === current.length || next.length === 0) {
+    const at = current.findIndex((order) => order.id === result.orderId);
+    if (at === -1 || current.length === 1) {
       return { ...result, evicted };
     }
+    const next = current.slice();
+    next.splice(at, 1);
     evicted.push(result.orderId);
     current = next;
   }

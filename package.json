@@ -10,7 +10,7 @@
     "dev": "next dev",
     "build": "next build",
     "start:next": "next start",
-    "test": "cargo test",
+    "test": "cargo test && node --test server/backing.test.mjs",
     "demo": "node scripts/demo.mjs",
     "measure-book": "node scripts/measure-book.mjs",
     "measure-mainnet": "node scripts/measure-mainnet.mjs"

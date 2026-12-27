@@ -27,6 +27,7 @@ That writes `target/wasm32v1-none/release/backed.wasm`. Do not substitute `cargo
 ```sh
 cargo test
 npm test
+node --test server/backing.test.mjs
 ```
 
 ## Demo
