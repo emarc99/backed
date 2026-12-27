@@ -14,7 +14,7 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { previewOrders } from "./backing.mjs";
+import { previewBuy, previewOrders, previewWithEviction } from "./backing.mjs";
 
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -77,13 +77,7 @@ async function makerFunds(owner) {
   return { balance: BigInt(balance), allowance: BigInt(allowance) };
 }
 
-async function quoteDirect(amount) {
-  const quote = await api.quoteSell({
-    sellingAsset: "XLM",
-    buyingAsset: `USDC:${deployment.usdcIssuer}`,
-    amount: amount.toString(),
-    direct: true,
-  });
+function directPath(quote) {
   if (quote.status !== "success") {
     return { ok: false, reason: "quote-failed", detail: quote.error ?? quote.status };
   }
@@ -92,16 +86,35 @@ async function quoteDirect(amount) {
   return { ok: true, path: direct };
 }
 
-export async function preview(body) {
-  const sellXlm = BigInt(body.sellXlm);
-  const minUsdc = BigInt(body.minUsdc);
-  if (sellXlm <= 0n || minUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
+async function quoteSell(amount) {
+  const quote = await api.quoteSell({
+    sellingAsset: "XLM",
+    buyingAsset: `USDC:${deployment.usdcIssuer}`,
+    amount: amount.toString(),
+    direct: true,
+  });
+  return directPath(quote);
+}
 
-  await liveAxis();
-  const quoted = await quoteDirect(sellXlm);
-  if (!quoted.ok) return quoted;
+async function quoteBuy(amount) {
+  const quote = await api.quoteBuy({
+    sellingAsset: "XLM",
+    buyingAsset: `USDC:${deployment.usdcIssuer}`,
+    amount: amount.toString(),
+    direct: true,
+  });
+  return directPath(quote);
+}
 
-  const ids = quoted.path.path[0].orders.map((id) => BigInt(id));
+function modeOf(body) {
+  return body.mode === "invoice" ? "invoice" : "sell";
+}
+
+function shouldEvict(body) {
+  return body.evict !== false;
+}
+
+async function listedOrders(ids) {
   if (ids.length === 0) return { ok: false, reason: "quote-failed", detail: "Quote listed no orders" };
   if (ids.length > 20) return { ok: false, reason: "too-many-orders" };
 
@@ -109,9 +122,19 @@ export async function preview(body) {
   const balances = new Map();
   for (const id of ids) {
     const order = await reader.order(id);
-    if (!order) return { ok: false, reason: "missing", orderId: id.toString() };
+    if (!order) {
+      orders.push({ id: id.toString(), missing: true });
+      continue;
+    }
     if (order.selling !== deployment.usdc || order.buying !== deployment.xlm) {
-      return { ok: false, reason: "wrong-pair", orderId: id.toString() };
+      orders.push({
+        id: id.toString(),
+        owner: order.owner,
+        amount: BigInt(order.amount),
+        price: BigInt(order.price),
+        wrongPair: true,
+      });
+      continue;
     }
     if (!balances.has(order.owner)) balances.set(order.owner, await makerFunds(order.owner));
     orders.push({
@@ -119,16 +142,78 @@ export async function preview(body) {
       owner: order.owner,
       amount: BigInt(order.amount),
       price: BigInt(order.price),
+      expires: BigInt(order.expires ?? 0),
     });
   }
+  return { ok: true, orders, balances };
+}
 
-  return previewOrders({
-    orders,
-    sellXlm,
-    minUsdc,
-    axisId: deployment.axis,
-    balances,
-  });
+function inspectListed(order) {
+  if (order.missing) return { ok: false, reason: "missing", orderId: order.id };
+  if (order.wrongPair) return { ok: false, reason: "wrong-pair", orderId: order.id };
+  return null;
+}
+
+export async function preview(body) {
+  const mode = modeOf(body);
+  await liveAxis();
+
+  let ids;
+  if (Array.isArray(body.orderIds) && body.orderIds.length > 0) {
+    ids = body.orderIds.map((id) => BigInt(id));
+  } else if (mode === "invoice") {
+    const exactUsdc = BigInt(body.exactUsdc);
+    if (exactUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
+    const quoted = await quoteBuy(exactUsdc);
+    if (!quoted.ok) return quoted;
+    ids = quoted.path.path[0].orders.map((id) => BigInt(id));
+  } else {
+    const sellXlm = BigInt(body.sellXlm);
+    if (sellXlm <= 0n) return { ok: false, reason: "invalid-amount" };
+    const quoted = await quoteSell(sellXlm);
+    if (!quoted.ok) return quoted;
+    ids = quoted.path.path[0].orders.map((id) => BigInt(id));
+  }
+
+  const listed = await listedOrders(ids);
+  if (!listed.ok) return listed;
+
+  const evict = shouldEvict(body);
+  if (mode === "invoice") {
+    const exactUsdc = BigInt(body.exactUsdc);
+    const maxXlm = BigInt(body.maxXlm);
+    if (exactUsdc <= 0n || maxXlm <= 0n) return { ok: false, reason: "invalid-amount" };
+    return previewWithEviction((orders) => {
+      for (const order of orders) {
+        const bad = inspectListed(order);
+        if (bad) return bad;
+      }
+      return previewBuy({
+        orders,
+        exactUsdc,
+        maxXlm,
+        axisId: deployment.axis,
+        balances: listed.balances,
+      });
+    }, listed.orders, evict);
+  }
+
+  const sellXlm = BigInt(body.sellXlm);
+  const minUsdc = BigInt(body.minUsdc);
+  if (sellXlm <= 0n || minUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
+  return previewWithEviction((orders) => {
+    for (const order of orders) {
+      const bad = inspectListed(order);
+      if (bad) return bad;
+    }
+    return previewOrders({
+      orders,
+      sellXlm,
+      minUsdc,
+      axisId: deployment.axis,
+      balances: listed.balances,
+    });
+  }, listed.orders, evict);
 }
 
 function decodeDiagnostic(item) {
@@ -141,6 +226,19 @@ function decodeDiagnostic(item) {
     }
   }
   if (item.event) return item;
+  return null;
+}
+
+function refuseFields(data) {
+  if (Array.isArray(data) && data.length >= 2) {
+    return { orderId: data[0], code: Number(data[1]) };
+  }
+  if (data && typeof data === "object") {
+    const orderId = data.order_id ?? data.orderId;
+    if (orderId !== undefined && orderId !== null) {
+      return { orderId, code: Number(data.code) };
+    }
+  }
   return null;
 }
 
@@ -164,41 +262,36 @@ function refuseFromEvents(events) {
     } catch {
       continue;
     }
-    const orderId = Array.isArray(data) ? data[0] : null;
-    const code = Array.isArray(data) ? Number(data[1]) : null;
-    if (orderId === null || orderId === undefined) continue;
+    const fields = refuseFields(data);
+    if (!fields) continue;
     return {
       hop: Number(topics[1] ?? 0),
       index: Number(topics[2] ?? 0),
-      orderId: orderId.toString(),
-      code,
+      orderId: fields.orderId.toString(),
+      code: fields.code,
     };
   }
   return null;
-}
-
-function orderIdFromSimulation(sim) {
-  return refuseFromEvents(sim.events)?.orderId ?? null;
 }
 
 function refusalFromSimulation(sim) {
   const text = sim.error ?? "";
   const events = JSON.stringify(sim.events ?? []);
   const named = refuseFromEvents(sim.events);
-  const namedByBacked = Boolean(named) || events.includes(`"symbol":"take"`) || events.includes(`"symbol":"take_exact_in"`);
+  const namedByBacked =
+    Boolean(named) ||
+    events.includes(`"symbol":"take"`) ||
+    events.includes(`"symbol":"take_exact_in"`) ||
+    events.includes(`"symbol":"pay_exact_out"`);
   const codeMatch = text.match(/Error\(Contract, #(\d+)\)/);
   const code = codeMatch ? Number(codeMatch[1]) : null;
   const fromBacked = namedByBacked && code !== null && ERRORS[code] && !events.includes("transfer_from");
   return {
     ok: false,
     reason: fromBacked ? ERRORS[code] : "simulation-failed",
-    orderId: named?.orderId ?? orderIdFromSimulation(sim),
+    orderId: named?.orderId ?? null,
     detail: text,
   };
-}
-
-function namedOrderFromDiagnostics(tx) {
-  return refuseFromEvents(tx.diagnosticEventsXdr)?.orderId ?? null;
 }
 
 function contractError(tx) {
@@ -226,6 +319,37 @@ export async function takeResult(body) {
   return { ok: false, status: "FAILED", reason, orderId, hop: named?.hop ?? null, index: named?.index ?? null };
 }
 
+function callArgs(body, checked, liveUntil) {
+  const ids = nativeToScVal(
+    checked.orders.map((order) => BigInt(order.id)),
+    { type: "u128" },
+  );
+  if (modeOf(body) === "invoice") {
+    return {
+      method: "pay_exact_out",
+      args: [
+        new Address(body.trader).toScVal(),
+        new Address(deployment.xlm).toScVal(),
+        new Address(deployment.usdc).toScVal(),
+        nativeToScVal(BigInt(body.exactUsdc), { type: "i128" }),
+        nativeToScVal(BigInt(body.maxXlm), { type: "i128" }),
+        ids,
+        nativeToScVal(liveUntil, { type: "u32" }),
+      ],
+    };
+  }
+  return {
+    method: "take",
+    args: [
+      new Address(body.trader).toScVal(),
+      nativeToScVal(BigInt(body.sellXlm), { type: "i128" }),
+      nativeToScVal(BigInt(body.minUsdc), { type: "i128" }),
+      ids,
+      nativeToScVal(liveUntil, { type: "u32" }),
+    ],
+  };
+}
+
 export async function prepare(body) {
   if (!body.trader) return { ok: false, reason: "invalid-amount", detail: "trader is required" };
   const checked = await preview(body);
@@ -235,30 +359,18 @@ export async function prepare(body) {
   const { sequence } = await server.getLatestLedger();
   const liveUntil = sequence + 1_000;
   const contract = new Contract(deployment.backed);
+  const call = callArgs(body, checked, liveUntil);
   const tx = new TransactionBuilder(source, {
     fee: BASE_FEE,
     networkPassphrase: Networks.TESTNET,
   })
-    .addOperation(
-      contract.call(
-        "take",
-        new Address(body.trader).toScVal(),
-        nativeToScVal(BigInt(body.sellXlm), { type: "i128" }),
-        nativeToScVal(BigInt(body.minUsdc), { type: "i128" }),
-        nativeToScVal(
-          checked.orders.map((order) => BigInt(order.id)),
-          { type: "u128" },
-        ),
-        nativeToScVal(liveUntil, { type: "u32" }),
-      ),
-    )
+    .addOperation(contract.call(call.method, ...call.args))
     .setTimeout(60)
     .build();
 
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) {
-    const refusal = refusalFromSimulation(sim);
-    return refusal;
+    return refusalFromSimulation(sim);
   }
 
   const prepared = rpc.assembleTransaction(tx, sim).build();

@@ -39,6 +39,7 @@
           <p id="status" class="status" data-state="idle">Idle</p>
           <p id="detail" class="detail"></p>
           <p id="detail-order" class="mono detail-order" hidden></p>
+          <p id="evicted-orders" class="mono detail-order" hidden></p>
           <div class="actions">
             <a class="button ghost" id="change-amounts" href="/take">Change the amounts</a>
             <button type="button" id="sign-btn" class="sign" disabled>Sign the take</button>
@@ -50,11 +51,11 @@
             <p class="ticket-kicker">Take ticket</p>
             <p class="ticket-state" id="ticket-state">Idle</p>
           </div>
-          <p class="ticket-sell"><span id="ticket-sell" class="mono">—</span> <small>XLM</small></p>
-          <p class="ticket-arrow">sells for at least</p>
-          <p class="ticket-min"><span id="ticket-min" class="mono">—</span> <small>USDC</small></p>
+          <p class="ticket-sell"><span id="ticket-sell" class="mono">—</span> <small id="ticket-sell-unit">XLM</small></p>
+          <p class="ticket-arrow" id="ticket-arrow">sells for at least</p>
+          <p class="ticket-min"><span id="ticket-min" class="mono">—</span> <small id="ticket-min-unit">USDC</small></p>
           <div class="ticket-expect">
-            <p>Expected USDC</p>
+            <p id="ticket-expect-label">Expected USDC</p>
             <p class="mono" id="ticket-expect">—</p>
           </div>
           <p class="ticket-note" id="ticket-note">Connect Freighter on testnet, then sign.</p>

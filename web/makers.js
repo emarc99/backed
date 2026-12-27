@@ -7,16 +7,16 @@ const labels = {
 };
 
 const refusalCopy = {
-  "invalid-amount": "Enter a sell amount and a minimum above zero.",
+  "invalid-amount": "Enter amounts above zero.",
   "empty-orders": "The quote listed no orders.",
   "duplicate-order": "The quote repeated an order.",
   "too-many-orders": "The quote listed more orders than one take can use.",
   missing: "is no longer on the book.",
   "wrong-pair": "is not a USDC/XLM order.",
-  "worse-price": "pays less than this minimum.",
+  "worse-price": "pays less than this limit.",
   unbacked: "cannot pay.",
   "cannot-fill": "cannot fill the rest of this take.",
-  "below-minimum": "The book cannot meet this minimum.",
+  "below-minimum": "The book cannot meet this limit.",
   "remainder-left": "XLM would be left unsold.",
   "quote-failed": "The AXIS quote failed.",
   "request-failed": "The preview request failed.",
@@ -55,9 +55,14 @@ if (!stored) {
   document.getElementById("makers-empty").hidden = false;
 } else {
   const preview = JSON.parse(stored);
+  const invoice = preview.mode === "invoice";
   document.getElementById("makers-stage").hidden = false;
   document.getElementById("ticket-sell").textContent = preview.sellText;
   document.getElementById("ticket-min").textContent = preview.minText;
+  document.getElementById("ticket-sell-unit").textContent = invoice ? "USDC" : "XLM";
+  document.getElementById("ticket-arrow").textContent = invoice ? "costs at most" : "sells for at least";
+  document.getElementById("ticket-min-unit").textContent = invoice ? "XLM" : "USDC";
+  document.getElementById("ticket-expect-label").textContent = invoice ? "Expected XLM" : "Expected USDC";
 
   const signBtn = document.getElementById("sign-btn");
   const rowsEl = document.getElementById("order-rows");
@@ -88,8 +93,18 @@ if (!stored) {
       rowsEl.append(row);
     }
     document.getElementById("makers-orders").hidden = false;
-    document.getElementById("ticket-expect").textContent = fromStroops(preview.body.expectedUsdc);
-    setState("preview-ready", "The makers can fill this take.");
+    const expected = invoice ? preview.body.expectedXlm : preview.body.expectedUsdc;
+    document.getElementById("ticket-expect").textContent = fromStroops(expected);
+    const evicted = preview.body.evicted ?? [];
+    const detail = evicted.length
+      ? `Dropped ${evicted.length} listed order${evicted.length === 1 ? "" : "s"} that could not pay. The remaining makers can fill this take.`
+      : "The makers can fill this take.";
+    setState("preview-ready", detail);
+    if (evicted.length) {
+      const evictedEl = document.getElementById("evicted-orders");
+      evictedEl.hidden = false;
+      evictedEl.textContent = `Evicted: ${evicted.join(", ")}`;
+    }
     refreshSign();
   }
 
@@ -127,6 +142,13 @@ if (!stored) {
     window.backedSite.showToast(state, detail, hash);
   }
 
+  function prepareBody(address) {
+    if (invoice) {
+      return { trader: address, mode: "invoice", exactUsdc: preview.exactUsdc, maxXlm: preview.maxXlm };
+    }
+    return { trader: address, mode: "sell", sellXlm: preview.sellXlm, minUsdc: preview.minUsdc };
+  }
+
   signBtn.addEventListener("click", async () => {
     const address = window.backedSite.storedAddress() || await window.backedSite.restoreWallet();
     if (!address || !preview.body.ok) {
@@ -139,7 +161,7 @@ if (!stored) {
       const prepared = await fetch("/prepare", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ trader: address, sellXlm: preview.sellXlm, minUsdc: preview.minUsdc }),
+        body: JSON.stringify(prepareBody(address)),
       }).then((res) => res.json());
       if (!prepared.ok) {
         preview.body = prepared;
@@ -165,6 +187,7 @@ if (!stored) {
       if (confirmed.status === "NOT_FOUND") {
         saveReceipt({
           kind: "unconfirmed",
+          mode: preview.mode,
           title: "Unconfirmed",
           body: "The take is not confirmed. Check the hash before submitting again.",
           hash: sent.hash,
@@ -177,19 +200,18 @@ if (!stored) {
       const outcome = await fetch("/result", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          hash: sent.hash,
-          trader: address,
-          sellXlm: preview.sellXlm,
-          minUsdc: preview.minUsdc,
-        }),
+        body: JSON.stringify({ hash: sent.hash }),
       }).then((res) => res.json());
       if (confirmed.status === "SUCCESS") {
         const bought = outcome.bought ? fromStroops(outcome.bought) : null;
+        const sold = outcome.sold ? fromStroops(outcome.sold) : null;
         saveReceipt({
           kind: "filled",
+          mode: preview.mode,
           title: "Filled",
-          body: bought ? `USDC received ${bought}.` : "The signed XLM amount filled.",
+          body: invoice
+            ? (sold ? `USDC paid. XLM spent ${sold}.` : "The exact USDC invoice filled.")
+            : (bought ? `USDC received ${bought}.` : "The signed XLM amount filled."),
           hash: sent.hash,
           sold: preview.sellText,
           min: preview.minText,
@@ -204,6 +226,7 @@ if (!stored) {
         : "";
       saveReceipt({
         kind: "refused",
+        mode: preview.mode,
         title: "Refused",
         body: `The take refused.${named} Balances did not change.`,
         hash: sent.hash,

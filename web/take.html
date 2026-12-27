@@ -23,13 +23,18 @@
     <main>
       <section class="page-head">
         <p class="kicker">01 · Set the take</p>
-        <h1>How much XLM, <em>and the least USDC?</em></h1>
-        <p class="lede">The starting take is 1.29 XLM for at least 0.2 USDC. Preview reads the live AXIS quote and each maker. The book changes. The next page is where a connected wallet signs.</p>
+        <h1 id="take-heading">How much XLM, <em>and the least USDC?</em></h1>
+        <p class="lede" id="take-lede">Sell a fixed XLM amount, or pay an exact USDC invoice. Preview reads the live AXIS quote and each maker. A listed order that cannot pay is dropped when the remaining makers can still fill.</p>
       </section>
 
       <section class="stage compact">
         <form id="take-form" class="panel">
-          <div class="fields">
+          <fieldset class="modes">
+            <legend>Mode</legend>
+            <label><input type="radio" name="mode" value="sell" checked /> Sell XLM</label>
+            <label><input type="radio" name="mode" value="invoice" /> Pay exact USDC</label>
+          </fieldset>
+          <div class="fields" id="sell-fields">
             <label>
               Sell amount
               <span class="field">
@@ -45,6 +50,22 @@
               </span>
             </label>
           </div>
+          <div class="fields" id="invoice-fields" hidden>
+            <label>
+              Exact USDC
+              <span class="field">
+                <input id="exact-usdc" name="exactUsdc" inputmode="decimal" value="0.2" autocomplete="off" />
+                <span>USDC</span>
+              </span>
+            </label>
+            <label>
+              Maximum XLM
+              <span class="field">
+                <input id="max-xlm" name="maxXlm" inputmode="decimal" value="2" autocomplete="off" />
+                <span>XLM</span>
+              </span>
+            </label>
+          </div>
           <div class="actions">
             <button type="submit" id="preview-btn">Preview the makers</button>
           </div>
@@ -57,11 +78,11 @@
             <p class="ticket-kicker">Take ticket</p>
             <p class="ticket-state" id="ticket-state">Idle</p>
           </div>
-          <p class="ticket-sell"><span id="ticket-sell" class="mono">1.29</span> <small>XLM</small></p>
-          <p class="ticket-arrow">sells for at least</p>
-          <p class="ticket-min"><span id="ticket-min" class="mono">0.2</span> <small>USDC</small></p>
+          <p class="ticket-sell"><span id="ticket-sell" class="mono">1.29</span> <small id="ticket-sell-unit">XLM</small></p>
+          <p class="ticket-arrow" id="ticket-arrow">sells for at least</p>
+          <p class="ticket-min"><span id="ticket-min" class="mono">0.2</span> <small id="ticket-min-unit">USDC</small></p>
           <div class="ticket-expect">
-            <p>Expected USDC</p>
+            <p id="ticket-expect-label">Expected USDC</p>
             <p class="mono" id="ticket-expect">—</p>
           </div>
           <p class="ticket-note" id="ticket-note">Preview the orders, then read the makers.</p>
