@@ -97,6 +97,22 @@ const loadAccount = (publicKey) => retry(() => horizon.loadAccount(publicKey));
 // Resubmitting a signed transaction is safe: Horizon returns the first result for the same hash.
 const submitClassic = (tx) => retry(() => horizon.submitTransaction(tx));
 
+// A busy testnet RPC rejects a simulation with "preflight queue full". Nothing has been submitted
+// at that point, so the same call can safely run again. Other errors are not retried here.
+async function retryBusyRpc(request) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      if (attempt === 6 || !/preflight queue full/i.test(error?.message)) throw error;
+      await sleep(attempt * 2000);
+    }
+  }
+}
+
+const simulate = (tx) => retryBusyRpc(() => server.simulateTransaction(tx));
+const prepare = (tx) => retryBusyRpc(() => server.prepareTransaction(tx));
+
 async function friendbot(target) {
   const res = await fetch(`https://friendbot.stellar.org/?addr=${target}`);
   if (!res.ok) throw new Error(`Friendbot could not fund ${target}: ${res.status}`);
@@ -130,7 +146,7 @@ async function view(contractId, method, args) {
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await simulate(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
   return scValToNative(sim.result.retval);
 }
@@ -188,7 +204,7 @@ async function transaction(sourceKey, operation) {
 
 /** A contract call signed by a classic account. */
 async function invoke(keypair, contractId, method, args) {
-  const prepared = await server.prepareTransaction(await transaction(keypair, new Contract(contractId).call(method, ...args)));
+  const prepared = await prepare(await transaction(keypair, new Contract(contractId).call(method, ...args)));
   prepared.sign(keypair);
   return submit(prepared);
 }
@@ -196,7 +212,7 @@ async function invoke(keypair, contractId, method, args) {
 /** Simulate a call that the smart wallet must authorize, without signing it yet. */
 async function recordWalletCall(feePayer, contractId, method, args) {
   const operation = Operation.invokeContractFunction({ contract: contractId, function: method, args });
-  return server.simulateTransaction(await transaction(feePayer, operation));
+  return simulate(await transaction(feePayer, operation));
 }
 
 /**
@@ -211,7 +227,7 @@ async function invokeFromWallet(feePayer, owner, contractId, method, args) {
     recorded.result.auth.map((entry) => authorizeEntry(entry, owner, sequence + 100, Networks.TESTNET)),
   );
   const signed = await transaction(feePayer, Operation.invokeContractFunction({ contract: contractId, function: method, args, auth }));
-  const enforced = await server.simulateTransaction(signed);
+  const enforced = await simulate(signed);
   if (rpc.Api.isSimulationError(enforced)) throw new Error(enforced.error);
   const prepared = rpc.assembleTransaction(signed, enforced).build();
   prepared.sign(feePayer);
@@ -225,7 +241,7 @@ async function deployWallet(feePayer, owner) {
     salt: randomBytes(32),
     constructorArgs: [nativeToScVal(owner.rawPublicKey(), { type: "bytes" })],
   });
-  const prepared = await server.prepareTransaction(await transaction(feePayer, operation));
+  const prepared = await prepare(await transaction(feePayer, operation));
   prepared.sign(feePayer);
   const created = await submit(prepared);
   return scValToNative(created.value);
@@ -281,9 +297,9 @@ async function fundMaker(keypair, need) {
 
 async function postOrder(keypair, order) {
   const client = axisClient(keypair);
-  await client.requote(deployment.usdc, deployment.xlm);
+  await retryBusyRpc(() => client.requote(deployment.usdc, deployment.xlm));
   const { sequence } = await server.getLatestLedger();
-  const [, , orderId] = await client.sell({
+  const [, , orderId] = await retryBusyRpc(() => client.sell({
     kind: OrderKind.Limit,
     trader: keypair.publicKey(),
     amount: order.usdc,
@@ -293,7 +309,7 @@ async function postOrder(keypair, order) {
     orders: [],
     expires: 0,
     approve: { asset: deployment.usdc, amount: order.usdc, liveUntil: sequence + 10_000 },
-  });
+  }));
   check(orderId, "AXIS did not store the maker order");
   return orderId;
 }
@@ -368,7 +384,7 @@ try {
   check(after.merchantUsdc - before.merchantUsdc === INVOICE_USDC, "The merchant did not receive the exact invoice amount");
   check(before.walletXlm - after.walletXlm === receipt.xlm_spent, "The wallet paid something other than the XLM spent");
   check(JSON.stringify(after.allowance) === JSON.stringify(before.allowance), "The wallet's standing allowance changed");
-  const status = await invoiceStatus({ merchant: merchant.publicKey(), invoice: invoiceId });
+  const status = await retryBusyRpc(() => invoiceStatus({ merchant: merchant.publicKey(), invoice: invoiceId }));
   check(status.paid && status.receipt.usdc === String(INVOICE_USDC), "The merchant receipt is missing");
 
   show("paid", {
