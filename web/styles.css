@@ -425,7 +425,7 @@ td[data-status="skipped"] { color: var(--refused); font-weight: 750; }
 td[data-status="spare"] { color: var(--quiet); }
 
 /* Addresses, order ids and hashes must wrap instead of widening the page on a phone. */
-.lede, .panel p, .measure a, #result p, .receipt-meta dd, .detail { overflow-wrap: anywhere; }
+.lede, .panel p, .panel li, .measure a, #result p, .receipt-meta dd, .detail { overflow-wrap: anywhere; }
 
 button {
   border: 1px solid var(--action);

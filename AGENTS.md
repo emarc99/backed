@@ -1,48 +1,33 @@
 # Agent instructions
 
-Backed is a Soroban checkout and fault-isolating router for AXIS on Stellar testnet.
+Backed pays an exact USDC invoice with XLM on Stellar testnet, filled on the AXIS order book.
 
 ## Layout
 
-- `contracts/backed/src/lib.rs` — contract entrypoints
-- `contracts/backed/src/verify.rs` — the order walker used by takes and `inspect_path`
-- `contracts/backed/src/settle.rs` — AXIS `trade` / `swap` and allowance restore
-- `contracts/backed/src/tests/` — host-side unit tests
-- `server/` — preview, prepare, and result handlers. No signing key.
-- `web/` — pages
-- `scripts/demo.mjs` — staged mechanism test
+- `contracts/backed/src/lib.rs`: `pay_invoice`, `invoice` and the constructor
+- `contracts/backed/src/test.rs`: tests against the AXIS WASM in `contracts/backed/vendor/`
+- `contracts/demo-wallet/`: minimal smart account used by the demo
+- `server/`: AXIS quote, simulation and transaction building. No signing keys.
+- `app/`: the same API as Next.js routes (Vercel)
+- `web/`: static pages
+- `scripts/demo.mjs`: staged smart-wallet payment on testnet
+- `scripts/deploy.mjs`: build, upload and deploy, then write `deployments.json`
 
-## Build
-
-From the workspace root:
-
-```sh
-stellar contract build --package backed
-```
-
-That writes `target/wasm32v1-none/release/backed.wasm`. Do not substitute `cargo build --target wasm32v1-none`.
-
-## Test
-
-```sh
-cargo test
-npm test
-node --test server/backing.test.mjs
-```
-
-## Demo
+## How to run
 
 ```sh
 npm install
-npm run demo
+npm test            # cargo test, then node --test
+npm run demo        # testnet, no wallet needed
+npm start           # http://127.0.0.1:8787
 ```
 
-`npm run demo` is a staged mechanism test. It funds two makers, prepares a two-order take while both are backed, clears the second maker’s allowance, and requires the on-chain refusal to name that order at index 1 with trade balances unchanged. It then evicts that order and fills a smaller take against the first maker, and runs one `pay_exact_out` exact-USDC fill.
+Env vars are listed in `.env.example`. `npm run demo` creates its own testnet keys in `.env`.
 
-## Local pages
+## Build
 
 ```sh
-npm start
+stellar contract build
 ```
 
-Open `http://127.0.0.1:8787`. Signing needs Freighter on testnet. The live site is `https://backed-hazel.vercel.app`.
+Do not substitute `cargo build --target wasm32v1-none`.
