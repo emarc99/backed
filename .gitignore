@@ -12,6 +12,7 @@ dist/
 target/
 contracts/**/target/
 *.wasm
+!contracts/backed/vendor/axis_orderbook.wasm
 
 # Local tooling
 .DS_Store

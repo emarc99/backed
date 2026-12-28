@@ -1,49 +1,33 @@
-use soroban_sdk::{contracttype, Address, Vec};
+use soroban_sdk::{contractevent, contracttype, Address, String};
 
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
     Axis,
-    NativeXlm,
+    Xlm,
+    Usdc,
+    /// Persistent receipt for one merchant's invoice id. Its presence blocks a second payment.
+    Paid(Address, String),
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Order {
-    pub amount: i128,
-    pub buying: Address,
-    pub expires: u64,
-    pub id: u128,
-    pub owner: Address,
-    pub price: i128,
-    pub selling: Address,
+pub struct Receipt {
+    pub payer: Address,
+    pub usdc_amount: i128,
+    pub xlm_spent: i128,
+    pub ledger: u32,
+    /// Ledger close time, in seconds since the Unix epoch.
+    pub paid_at: u64,
 }
 
-#[contracttype]
+#[contractevent(topics = ["invoice_paid"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TradeStep {
-    pub asset: Address,
-    pub orders: Vec<u128>,
-}
-
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TradeDirection {
-    Sell = 1,
-    Buy = 2,
-}
-
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OrderKind {
-    Limit = 1,
-    Fill = 2,
-    FillOrKill = 3,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum InspectionResult {
-    Ok(i128, i128),
-    Refused(u32, u32, u128, u32),
+pub struct InvoicePaid {
+    #[topic]
+    pub merchant: Address,
+    pub invoice_id: String,
+    pub payer: Address,
+    pub usdc_amount: i128,
+    pub xlm_spent: i128,
 }
