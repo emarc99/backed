@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { AxisApiClient, AxisContractClient, OrderKind } from "@axis-markets/client";
+import { AxisContractClient, OrderKind } from "@axis-markets/client";
 import {
   Account,
   Address,
@@ -29,7 +29,6 @@ import { contractCode } from "../server/payments.mjs";
 const envPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
 const server = new rpc.Server(deployment.rpcUrl);
 const horizon = new Horizon.Server(deployment.horizonUrl);
-const api = new AxisApiClient(deployment.axisApi);
 const usdcAsset = new Asset("USDC", deployment.usdcIssuer);
 
 const INVOICE_USDC = 1_000_000n; // 0.1 USDC
@@ -228,41 +227,38 @@ function axisClient(keypair) {
   });
 }
 
-/** Buy just enough testnet USDC on AXIS for a maker order, selling the smallest XLM amount that covers it. */
+/**
+ * Buy a demo maker's USDC inventory with a classic path payment. The classic testnet DEX is much
+ * deeper than AXIS testnet, so the demo does not depend on other people's AXIS orders.
+ */
 async function fundMaker(keypair, need) {
-  for (let round = 0; round < 6; round++) {
-    const held = await balanceOf(deployment.usdc, keypair.publicKey());
-    if (held >= need) return;
-    let pick = null;
-    for (const xlm of [3_000_000n, 6_000_000n, 12_000_000n, 25_000_000n, 50_000_000n]) {
-      const quote = await api.quoteSell({
-        sellingAsset: "XLM",
-        buyingAsset: `USDC:${deployment.usdcIssuer}`,
-        amount: xlm.toString(),
-        direct: true,
-      });
-      const route = quote.status === "success" ? quote.paths?.find((p) => p.path?.length === 1) : null;
-      if (!route) continue;
-      pick = { xlm, orders: route.path[0].orders };
-      if (BigInt(route.bought) >= need - held) break;
-    }
-    if (!pick) {
-      await sleep(5000);
-      continue;
-    }
-    const { sequence } = await server.getLatestLedger();
-    await axisClient(keypair).sell({
-      kind: OrderKind.Fill,
-      trader: keypair.publicKey(),
-      amount: pick.xlm,
-      selling: deployment.xlm,
-      buying: deployment.usdc,
-      price: 100n,
-      orders: pick.orders.map((id) => BigInt(id)),
-      approve: { asset: deployment.xlm, amount: pick.xlm, liveUntil: sequence + 1_000 },
-    });
-  }
-  check((await balanceOf(deployment.usdc, keypair.publicKey())) >= need, "AXIS testnet USDC is too thin right now to fund the demo makers. Try again in a few minutes.");
+  const held = await balanceOf(deployment.usdc, keypair.publicKey());
+  if (held >= need) return;
+  const short = need - held;
+  const amount = `${short / 10_000_000n}.${(short % 10_000_000n).toString().padStart(7, "0")}`;
+  const { records } = await horizon.strictReceivePaths([Asset.native()], usdcAsset, amount).call();
+  const best = records.sort((a, b) => Number(a.source_amount) - Number(b.source_amount))[0];
+  check(best, "No testnet market sells USDC for XLM right now. Try again in a few minutes.");
+  const tx = new TransactionBuilder(await horizon.loadAccount(keypair.publicKey()), {
+    fee: "10000",
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(
+      Operation.pathPaymentStrictReceive({
+        sendAsset: Asset.native(),
+        sendMax: (Number(best.source_amount) * 1.2).toFixed(7),
+        destination: keypair.publicKey(),
+        destAsset: usdcAsset,
+        destAmount: amount,
+        path: best.path.map((hop) =>
+          hop.asset_type === "native" ? Asset.native() : new Asset(hop.asset_code, hop.asset_issuer),
+        ),
+      }),
+    )
+    .setTimeout(60)
+    .build();
+  tx.sign(keypair);
+  await horizon.submitTransaction(tx);
 }
 
 async function postOrder(keypair, order) {
