@@ -122,6 +122,7 @@ async function refreshLink() {
 }
 
 function scheduleQuote() {
+  quoteSeq += 1; // a reply still in flight is for the old inputs: drop it
   lastPreview = null;
   syncTicket();
   clearTimeout(quoteTimer);
