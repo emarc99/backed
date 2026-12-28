@@ -31,7 +31,7 @@ npm start         # http://127.0.0.1:8787
 
 `npm run demo` funds throwaway accounts with Friendbot, deploys a small smart wallet, buys USDC for two test makers on the classic testnet DEX, posts their AXIS orders, pays an invoice, checks the results on chain, then cancels the orders. It writes its testnet keys to `.env` (ignored by git).
 
-Env vars (see `.env.example`): `DEMO_*_SECRET` are created by the demo; `PORT` changes the local port; `DEPLOYER_SECRET` is used by `npm run deploy`. `npm run build` builds the Next.js app that runs on Vercel.
+Env vars (see `.env.example`): `DEMO_*_SECRET` are created by the demo; `PORT` changes the local port; `DEPLOYER_SECRET` is used by `npm run deploy`; `RPC_URL` optionally points the server at a private testnet RPC. `npm run build` builds the Next.js app that runs on Vercel.
 
 ## Using the app
 
