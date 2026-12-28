@@ -6,7 +6,8 @@ const REASONS = {
   "not-filled": "AXIS cannot fill this amount within your maximum XLM right now. Raise the maximum or try again.",
   "quote-failed": "AXIS has no quote for this amount right now. Try a smaller amount or try again.",
   "insufficient-xlm": "Your XLM balance is too low for the maximum amount.",
-  "account-not-funded": "This account does not exist on testnet yet. Fund it with Friendbot first.",
+  // The SDK reports a busy RPC the same way as a missing account, so name both.
+  "account-not-funded": "Could not load the account. If it is new, fund it with Friendbot; otherwise try again in a moment.",
   "server-error": "The server could not finish this request.",
 };
 
