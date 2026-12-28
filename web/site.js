@@ -1,5 +1,38 @@
 const walletKey = "backed.address";
 
+const REASONS = {
+  "already-paid": "This invoice is already paid.",
+  "merchant-cannot-receive": "The merchant cannot receive USDC yet. Their account needs a USDC trustline.",
+  "not-filled": "AXIS cannot fill this amount within your maximum XLM right now. Raise the maximum or try again.",
+  "quote-failed": "AXIS has no quote for this amount right now. Try a smaller amount or try again.",
+  "insufficient-xlm": "Your XLM balance is too low for the maximum amount.",
+  "account-not-funded": "This account does not exist on testnet yet. Fund it with Friendbot first.",
+  "server-error": "The server could not finish this request.",
+};
+
+function reasonText(body) {
+  return REASONS[body?.reason] ?? body?.detail ?? "The payment could not be prepared.";
+}
+
+function toStroops(value) {
+  const text = String(value).trim();
+  if (!/^\d+(\.\d{1,7})?$/.test(text)) throw new Error("Enter an amount with at most 7 decimal places.");
+  const [whole, frac = ""] = text.split(".");
+  return (BigInt(whole) * 10_000_000n + BigInt((frac + "0000000").slice(0, 7))).toString();
+}
+
+function fromStroops(value) {
+  const amount = BigInt(value);
+  const whole = amount / 10_000_000n;
+  const frac = (amount % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  return res.json();
+}
+
 function shortAddress(address) {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
@@ -21,116 +54,64 @@ function setWallet(address) {
   window.dispatchEvent(new CustomEvent("backed-wallet", { detail: address }));
 }
 
-function showToast(kind, text, hash) {
-  let toast = document.getElementById("toast");
-  if (!toast) {
-    toast = document.createElement("aside");
-    toast.id = "toast";
-    toast.setAttribute("role", "status");
-    document.body.append(toast);
-  }
-  toast.hidden = false;
-  toast.dataset.kind = kind;
-  toast.replaceChildren();
-  const message = document.createElement("p");
-  message.textContent = text;
-  toast.append(message);
-  if (hash) {
-    const link = document.createElement("a");
-    link.href = `https://stellar.expert/explorer/testnet/tx/${hash}`;
-    link.textContent = `${hash.slice(0, 8)}…${hash.slice(-6)}`;
-    toast.append(link);
-  }
-}
-
-function hideToast() {
-  document.getElementById("toast")?.remove();
+function walletError(detail) {
+  window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail }));
 }
 
 function markNav() {
   const path = location.pathname.replace(/\.html$/, "") || "/";
+  const inPayment = ["/pay", "/take", "/makers", "/receipt"].includes(path);
   for (const link of document.querySelectorAll(".nav a")) {
     const href = link.getAttribute("href");
-    if (href === path || (path === "/makers" && href === "/take") || (path === "/receipt" && href === "/take")) {
-      link.setAttribute("aria-current", "page");
-    }
+    if (href === path || (inPayment && href === "/pay")) link.setAttribute("aria-current", "page");
   }
 }
 
-async function loadHealth() {
-  const res = await fetch("/health");
-  if (!res.ok) throw new Error("Health check failed");
-  const health = await res.json();
-  window.backedHealth = health;
-  const set = (id, value) => {
-    const node = document.getElementById(id);
-    if (!node || !value) return;
-    node.textContent = value;
-    if (node.tagName === "A") {
-      node.href = `https://stellar.expert/explorer/testnet/contract/${value}`;
-    }
-  };
-  set("axis-id", health.axis);
-  set("backed-id", health.backed);
-  set("stale-id", health.staleWalletGuideAxis);
-  set("usdc-id", health.usdc);
-  set("xlm-id", health.xlm);
-  return health;
-}
-
 async function restoreWallet() {
-  const api = window.freighterApi;
-  if (!api?.isConnected || !api.isAllowed || !api.getAddress) return storedAddress();
-  const connected = await api.isConnected();
+  const freighter = window.freighterApi;
+  if (!freighter?.isConnected || !freighter.isAllowed || !freighter.getAddress) return storedAddress();
+  const connected = await freighter.isConnected();
   if (!connected.isConnected) return storedAddress();
-  const allowed = await api.isAllowed();
+  const allowed = await freighter.isAllowed();
   if (!allowed.isAllowed) return storedAddress();
-  const network = await api.getNetwork();
+  const network = await freighter.getNetwork();
   if (network.network !== "TESTNET") return storedAddress();
-  const got = await api.getAddress();
+  const got = await freighter.getAddress();
   if (got.address) setWallet(got.address);
   return got.address || storedAddress();
 }
 
 async function connectWallet() {
   const button = document.getElementById("connect-btn");
-  const api = window.freighterApi;
-  if (!api) {
+  const freighter = window.freighterApi;
+  const connected = freighter ? await freighter.isConnected() : null;
+  if (!connected?.isConnected) {
     if (button) button.textContent = "Install Freighter";
-    window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail: "Install Freighter and switch it to testnet." }));
-    return null;
-  }
-  const connected = await api.isConnected();
-  if (!connected.isConnected) {
-    if (button) button.textContent = "Install Freighter";
-    window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail: "Install Freighter and switch it to testnet." }));
+    walletError("Install Freighter and switch it to testnet.");
     return null;
   }
   if (button) button.textContent = "Waiting for Freighter";
-  const access = await api.requestAccess();
+  const access = await freighter.requestAccess();
   if (access.error || !access.address) {
     if (button) button.textContent = "Connect Freighter";
-    window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail: access.error?.message ?? "Freighter did not return an address." }));
+    walletError(access.error?.message ?? "Freighter did not return an address.");
     return null;
   }
-  const network = await api.getNetwork();
+  const network = await freighter.getNetwork();
   if (network.network !== "TESTNET") {
     if (button) button.textContent = "Connect Freighter";
-    window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail: "Switch Freighter to testnet." }));
+    walletError("Switch Freighter to testnet.");
     return null;
   }
   setWallet(access.address);
   return access.address;
 }
 
+window.backedSite = { api, connectWallet, fromStroops, reasonText, restoreWallet, shortAddress, storedAddress, toStroops };
+
 markNav();
 setWallet(storedAddress());
 document.getElementById("connect-btn")?.addEventListener("click", () => {
-  connectWallet().catch((error) => {
-    window.dispatchEvent(new CustomEvent("backed-wallet-error", { detail: error.message }));
-  });
+  connectWallet().catch((error) => walletError(error.message));
 });
 restoreWallet().catch(() => {});
-loadHealth().catch(() => {});
-
-window.backedSite = { storedAddress, connectWallet, restoreWallet, shortAddress, showToast, hideToast };

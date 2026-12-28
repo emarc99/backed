@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="only light" />
-    <title>Makers · Backed</title>
+    <title>Orders · Backed</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -12,7 +12,7 @@
       <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
       <p class="testnet">Testnet</p>
       <nav class="nav" aria-label="Journey">
-        <a href="/take">Take</a>
+        <a href="/pay">Pay</a>
         <a href="/how">How it works</a>
         <a href="/proof">Proof</a>
       </nav>
@@ -22,53 +22,56 @@
 
     <main>
       <section class="page-head">
-        <p class="kicker">02 · Read the makers</p>
-        <h1>Who can pay <em>this take?</em></h1>
-        <p class="lede" id="makers-lede">The quote is a hint. Each listed maker is checked for balance and allowance before a signature.</p>
+        <p class="kicker">02 · Check the orders</p>
+        <h1>Who fills <em>this invoice?</em></h1>
+        <p class="lede">AXIS simulates your payment with these exact orders and skips any maker who cannot pay. You sign the same list.</p>
       </section>
 
       <section id="makers-empty" class="panel" hidden>
-        <h2>No preview yet</h2>
-        <p class="detail">Set the XLM amount and the minimum USDC, then preview the makers.</p>
-        <div class="actions"><a class="button" href="/take">Set the take</a></div>
+        <h2>Nothing to check yet</h2>
+        <p class="detail">Fill in an invoice, or open a pay link from a merchant.</p>
+        <div class="actions"><a class="button" href="/pay">Pay an invoice</a></div>
       </section>
 
       <section class="stage compact" id="makers-stage" hidden>
         <section id="preview" class="panel">
-          <h2 id="makers-title">Orders this take would fill</h2>
-          <p id="status" class="status" data-state="idle">Idle</p>
+          <h2 id="makers-title">Orders for this payment</h2>
+          <p id="status" class="status" data-state="idle" role="status"></p>
           <p id="detail" class="detail"></p>
-          <p id="detail-order" class="mono detail-order" hidden></p>
-          <p id="evicted-orders" class="mono detail-order" hidden></p>
+          <dl class="receipt-meta">
+            <div><dt>Merchant</dt><dd id="pay-to" class="mono"></dd></div>
+            <div><dt>Invoice</dt><dd id="pay-invoice" class="mono"></dd></div>
+          </dl>
           <div class="actions">
-            <a class="button ghost" id="change-amounts" href="/take">Change the amounts</a>
-            <button type="button" id="sign-btn" class="sign" disabled>Sign the take</button>
+            <a class="button ghost" id="change-amounts" href="/pay">Change</a>
+            <button type="button" id="sign-btn" class="sign" disabled>Sign and pay</button>
           </div>
         </section>
 
         <aside class="ticket" id="ticket" data-state="idle">
           <div class="ticket-top">
-            <p class="ticket-kicker">Take ticket</p>
-            <p class="ticket-state" id="ticket-state">Idle</p>
+            <p class="ticket-kicker">Payment ticket</p>
+            <p class="ticket-state" id="ticket-state">Draft</p>
           </div>
-          <p class="ticket-sell"><span id="ticket-sell" class="mono">—</span> <small id="ticket-sell-unit">XLM</small></p>
-          <p class="ticket-arrow" id="ticket-arrow">sells for at least</p>
-          <p class="ticket-min"><span id="ticket-min" class="mono">—</span> <small id="ticket-min-unit">USDC</small></p>
+          <p class="ticket-sell"><span id="ticket-amount" class="mono">—</span> <small>USDC</small></p>
+          <p class="ticket-arrow">costs at most</p>
+          <p class="ticket-min"><span id="ticket-max" class="mono">—</span> <small>XLM</small></p>
           <div class="ticket-expect">
-            <p id="ticket-expect-label">Expected USDC</p>
-            <p class="mono" id="ticket-expect">—</p>
+            <p>Simulated spend</p>
+            <p class="mono" id="ticket-spend">—</p>
           </div>
-          <p class="ticket-note" id="ticket-note">Connect Freighter on testnet, then sign.</p>
+          <p class="ticket-note" id="ticket-note">Connect Freighter on testnet to pay.</p>
         </aside>
       </section>
 
       <section id="makers-orders" class="panel orders" hidden>
-        <table id="makers-table">
+        <table>
           <thead>
             <tr>
-              <th>Order</th>
-              <th>Maker USDC left</th>
-              <th>Bought</th>
+              <th>AXIS order</th>
+              <th>Maker</th>
+              <th>USDC filled</th>
+              <th>Status</th>
             </tr>
           </thead>
           <tbody id="order-rows"></tbody>

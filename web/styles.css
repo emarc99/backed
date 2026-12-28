@@ -230,6 +230,7 @@ h1 em {
 }
 
 .ticket[data-state="live-quote"] .ticket-state,
+.ticket[data-state="link-ready"] .ticket-state,
 .ticket[data-state="preview-ready"] .ticket-state,
 .ticket[data-state="filled"] .ticket-state { color: #8ee0b4; }
 
@@ -383,6 +384,48 @@ input:not([type="radio"]):not([type="checkbox"]) {
   gap: 10px;
   margin-top: 18px;
 }
+
+#pay-fields > label,
+#request-fields > label { margin-bottom: 16px; }
+
+.field.wide input {
+  padding-right: 14px;
+  font-size: 1.05rem;
+}
+
+.link-box { margin-top: 18px; }
+
+.link-row {
+  display: flex;
+  gap: 10px;
+  margin: 8px 0 10px;
+}
+
+.link-row input:not([type="radio"]):not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+}
+
+.quote-line:empty,
+.status:empty,
+.detail:empty { display: none; }
+
+.guarantees {
+  margin: 0 0 12px;
+  padding-left: 1.1rem;
+  color: var(--secondary);
+}
+
+.guarantees li { margin: 4px 0; }
+
+td[data-status="fills"] { color: var(--filled); font-weight: 750; }
+td[data-status="skipped"] { color: var(--refused); font-weight: 750; }
+td[data-status="spare"] { color: var(--quiet); }
+
+/* Addresses, order ids and hashes must wrap instead of widening the page on a phone. */
+.lede, .panel p, .measure a, #result p, .receipt-meta dd, .detail { overflow-wrap: anywhere; }
 
 button {
   border: 1px solid var(--action);
@@ -706,6 +749,9 @@ a { color: var(--action); }
   tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
   td, td:nth-child(n + 2) { border: 0; padding: 2px 0; text-align: left; }
   td:first-child { word-break: break-all; font-size: 0.92rem; }
-  td:nth-child(2)::before { content: "Maker USDC left "; color: var(--quiet); }
-  td:nth-child(3)::before { content: "Bought "; color: var(--quiet); }
+  td[data-label]::before { content: attr(data-label) " "; color: var(--quiet); font-weight: 400; }
+}
+
+@media (max-width: 440px) {
+  .mode-option { gap: 6px; padding: 11px 4px; font-size: 0.86rem; }
 }

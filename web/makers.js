@@ -1,243 +1,201 @@
-const labels = {
-  "preview-ready": "Preview ready",
-  "preview-refused": "Preview refused",
+const site = window.backedSite;
+const $ = (id) => document.getElementById(id);
+const STATE_LABELS = {
+  "preview-ready": "Ready to sign",
+  "preview-refused": "Cannot pay",
+  quoting: "Checking",
   "waiting-freighter": "Waiting for Freighter",
   submitted: "Submitted",
   "request-failed": "Request failed",
 };
+const STATUS_TEXT = { fills: "Fills", skipped: "Skipped: maker cannot pay", spare: "Spare, not used" };
+const PREPARED_TTL_MS = 4 * 60 * 1000;
 
-const refusalCopy = {
-  "invalid-amount": "Enter amounts above zero.",
-  "empty-orders": "The quote listed no orders.",
-  "duplicate-order": "The quote repeated an order.",
-  expired: "has expired.",
-  "too-many-orders": "The quote listed more orders than one take can use.",
-  missing: "is no longer on the book.",
-  "wrong-pair": "is not a USDC/XLM order.",
-  "worse-price": "pays less than this limit.",
-  unbacked: "cannot pay.",
-  "cannot-fill": "cannot fill the rest of this take.",
-  "below-minimum": "The book cannot meet this limit.",
-  "remainder-left": "XLM would be left unsold.",
-  "quote-failed": "The AXIS quote failed.",
-  "request-failed": "The preview request failed.",
-  "simulation-failed": "The take could not be prepared.",
-};
-
-function fromStroops(value) {
-  const amount = BigInt(value);
-  const whole = amount / 10_000_000n;
-  const frac = (amount % 10_000_000n).toString().padStart(7, "0");
-  return `${whole}.${frac}`;
+function setState(state, detail) {
+  $("status").dataset.state = state;
+  $("status").textContent = STATE_LABELS[state] ?? state;
+  $("detail").textContent = detail ?? "";
+  $("ticket").dataset.state = state;
+  $("ticket-state").textContent = STATE_LABELS[state] ?? state;
 }
 
-function refusalText(body) {
-  const copy = refusalCopy[body.reason] ?? "The take was refused.";
-  if (body.orderId && !copy.startsWith("The ") && !copy.startsWith("Enter ") && !copy.startsWith("XLM ")) {
-    return `This order ${copy}`;
+function renderOrders(orders) {
+  const rows = $("order-rows");
+  rows.replaceChildren();
+  for (const order of orders) {
+    const row = document.createElement("tr");
+    const cells = [
+      ["Order", order.id],
+      ["Maker", order.maker ? site.shortAddress(order.maker) : "gone"],
+      ["USDC filled", order.usdc ? site.fromStroops(order.usdc) : "—"],
+      ["Status", STATUS_TEXT[order.status] ?? order.status],
+    ];
+    for (const [label, value] of cells) {
+      const cell = document.createElement("td");
+      cell.dataset.label = label;
+      cell.textContent = value;
+      row.append(cell);
+    }
+    row.lastElementChild.dataset.status = order.status;
+    rows.append(row);
   }
-  return body.detail ? `${copy} ${body.detail}` : copy;
-}
-
-function setState(state, detail, orderId) {
-  document.getElementById("status").dataset.state = state;
-  document.getElementById("status").textContent = labels[state] ?? state;
-  document.getElementById("detail").textContent = detail ?? "";
-  const orderEl = document.getElementById("detail-order");
-  orderEl.hidden = !orderId;
-  orderEl.textContent = orderId ? `Order ${orderId}` : "";
-  document.getElementById("ticket").dataset.state = state;
-  document.getElementById("ticket-state").textContent = labels[state] ?? state;
-  document.getElementById("ticket-note").textContent = detail || "Connect Freighter on testnet, then sign.";
+  $("makers-orders").hidden = orders.length === 0;
 }
 
 const stored = sessionStorage.getItem("backed.preview");
 if (!stored) {
-  document.getElementById("makers-empty").hidden = false;
+  $("makers-empty").hidden = false;
 } else {
-  const preview = JSON.parse(stored);
-  const invoice = preview.mode === "invoice";
-  document.getElementById("makers-stage").hidden = false;
-  document.getElementById("ticket-sell").textContent = preview.sellText;
-  document.getElementById("ticket-min").textContent = preview.minText;
-  document.getElementById("ticket-sell-unit").textContent = invoice ? "USDC" : "XLM";
-  document.getElementById("ticket-arrow").textContent = invoice ? "costs at most" : "sells for at least";
-  document.getElementById("ticket-min-unit").textContent = invoice ? "XLM" : "USDC";
-  document.getElementById("ticket-expect-label").textContent = invoice ? "Expected XLM" : "Expected USDC";
+  const payment = JSON.parse(stored);
+  const body = payment.body;
+  const signBtn = $("sign-btn");
+  let prepared = null;
 
-  const signBtn = document.getElementById("sign-btn");
-  const rowsEl = document.getElementById("order-rows");
+  $("makers-stage").hidden = false;
+  $("ticket-amount").textContent = site.fromStroops(payment.usdc);
+  $("ticket-max").textContent = payment.maxXlm ? site.fromStroops(payment.maxXlm) : "—";
+  $("pay-to").textContent = payment.merchant;
+  $("pay-invoice").textContent = payment.invoiceId;
+  $("change-amounts").href = `/pay?${new URLSearchParams({
+    to: payment.merchant,
+    amount: site.fromStroops(payment.usdc),
+    invoice: payment.invoiceId,
+  })}`;
+  renderOrders(body.orders ?? []);
 
-  function refreshSign() {
-    signBtn.disabled = !(preview.body.ok && window.backedSite.storedAddress());
+  function refuse(reason) {
+    prepared = null;
+    signBtn.disabled = true;
+    $("preview").dataset.kind = "refused";
+    $("makers-title").textContent = "This payment cannot go through";
+    setState("preview-refused", site.reasonText(reason));
+    $("ticket-note").textContent = "Nothing was signed and nothing moved.";
   }
 
-  if (!preview.body.ok) {
-    document.getElementById("makers-orders").hidden = true;
-    document.getElementById("makers-title").textContent = "This take cannot fill";
-    document.getElementById("ticket-expect").textContent = "—";
-    const requestFailed = preview.body.reason === "quote-failed" || preview.body.reason === "request-failed";
-    const refused = requestFailed ? "request-failed" : "preview-refused";
-    setState(refused, refusalText(preview.body), preview.body.orderId);
-    document.getElementById("preview").dataset.kind = "refused";
-    document.getElementById("change-amounts").classList.remove("ghost");
-    document.getElementById("ticket-note").textContent = "Change the amounts, then preview again.";
-    signBtn.hidden = true;
+  function showSpend(xlm) {
+    if (xlm) $("ticket-spend").textContent = `${site.fromStroops(xlm)} XLM`;
+  }
+
+  /** Simulate as the connected wallet, on exactly these orders, and keep the transaction to sign. */
+  async function prepare() {
+    const payer = site.storedAddress();
+    if (!payer) return null;
+    signBtn.disabled = true;
+    setState("quoting", "Simulating the payment from your account.");
+    const result = await site
+      .api("/prepare", {
+        payer,
+        merchant: payment.merchant,
+        invoiceId: payment.invoiceId,
+        usdc: payment.usdc,
+        maxXlm: payment.maxXlm,
+        orderIds: body.orderIds,
+      })
+      .catch(() => ({ ok: false, reason: "server-error" }));
+    if (!result.ok) {
+      refuse(result);
+      return null;
+    }
+    prepared = { ...result, at: Date.now() };
+    renderOrders(
+      body.orderIds.map((id) => {
+        const fill = result.fills.find((item) => item.id === id);
+        const known = body.orders.find((order) => order.id === id);
+        if (fill) return { id, maker: fill.maker, usdc: fill.usdc, status: "fills" };
+        return { id, maker: known?.maker, usdc: null, status: result.skipped.includes(id) ? "skipped" : "spare" };
+      }),
+    );
+    showSpend(result.xlmSpent);
+    const skipped = result.skipped.length;
+    setState("preview-ready", skipped ? `AXIS skips ${skipped} order(s) and fills from the rest.` : "AXIS can fill the exact amount.");
+    $("ticket-note").textContent = "Sign one XLM transfer of at most the maximum.";
+    signBtn.disabled = false;
+    return prepared;
+  }
+
+  if (!body.ok) {
+    refuse(body);
   } else {
-    for (const order of preview.body.orders) {
-      const row = document.createElement("tr");
-      for (const value of [order.id, fromStroops(order.amount), fromStroops(order.bought)]) {
-        const cell = document.createElement("td");
-        cell.textContent = value;
-        row.append(cell);
-      }
-      rowsEl.append(row);
-    }
-    document.getElementById("makers-orders").hidden = false;
-    const expected = invoice ? preview.body.expectedXlm : preview.body.expectedUsdc;
-    document.getElementById("ticket-expect").textContent = fromStroops(expected);
-    const evicted = preview.body.evicted ?? [];
-    const detail = evicted.length
-      ? `Dropped ${evicted.length} listed order${evicted.length === 1 ? "" : "s"} that could not pay. The remaining makers can fill this take.`
-      : "The makers can fill this take.";
-    setState("preview-ready", detail);
-    if (evicted.length) {
-      const evictedEl = document.getElementById("evicted-orders");
-      evictedEl.hidden = false;
-      evictedEl.textContent = `Evicted: ${evicted.join(", ")}`;
-    }
-    refreshSign();
+    showSpend(body.xlmSpent);
+    if (site.storedAddress()) prepare();
+    else setState("preview-ready", "Simulated from a test account. Connect Freighter to pay, or see How it works for contract wallets.");
+    window.addEventListener("backed-wallet", () => {
+      if (!prepared && site.storedAddress()) prepare();
+    });
   }
-
-  window.addEventListener("backed-wallet", refreshSign);
   window.addEventListener("backed-wallet-error", (event) => setState("request-failed", event.detail));
 
   async function rpc(method, params) {
-    const health = window.backedHealth ?? {};
-    const res = await fetch(health.rpcUrl ?? "https://soroban-testnet.stellar.org", {
+    const health = await site.api("/health");
+    const res = await fetch(health.rpcUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
-    const body = await res.json();
-    if (body.error) throw new Error(body.error.message ?? "RPC request failed");
-    return body.result;
+    const reply = await res.json();
+    if (reply.error) throw new Error(reply.error.message ?? "RPC request failed");
+    return reply.result;
   }
 
-  async function waitForTransaction(hash) {
-    for (let i = 0; i < 20; i++) {
+  /** Resends while the node asks for it, so a busy network does not silently drop the payment. */
+  async function send(transaction) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const sent = await rpc("sendTransaction", { transaction });
+      if (sent.status === "PENDING" || sent.status === "DUPLICATE") return sent;
+      if (sent.status !== "TRY_AGAIN_LATER") break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    throw new Error("The network did not accept the transaction. Nothing moved; try again.");
+  }
+
+  async function waitFor(hash) {
+    for (let i = 0; i < 60; i++) {
       const result = await rpc("getTransaction", { hash });
-      if (result.status === "SUCCESS" || result.status === "FAILED") return result;
+      if (result.status !== "NOT_FOUND") return result.status;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    return { status: "NOT_FOUND" };
-  }
-
-  function saveReceipt(receipt) {
-    sessionStorage.setItem("backed.receipt", JSON.stringify(receipt));
-    location.href = "/receipt";
-  }
-
-  function note(state, detail, hash) {
-    setState(state, detail);
-    window.backedSite.showToast(state, detail, hash);
-  }
-
-  function prepareBody(address) {
-    if (invoice) {
-      return { trader: address, mode: "invoice", exactUsdc: preview.exactUsdc, maxXlm: preview.maxXlm };
-    }
-    return { trader: address, mode: "sell", sellXlm: preview.sellXlm, minUsdc: preview.minUsdc };
+    return "NOT_FOUND";
   }
 
   signBtn.addEventListener("click", async () => {
-    const address = window.backedSite.storedAddress() || await window.backedSite.restoreWallet();
-    if (!address || !preview.body.ok) {
-      note("request-failed", "Connect Freighter and switch it to testnet.");
+    if (!prepared || Date.now() - prepared.at > PREPARED_TTL_MS) {
+      if (await prepare()) $("detail").textContent = "Refreshed. Check the orders, then sign.";
       return;
     }
+    const payer = site.storedAddress();
     signBtn.disabled = true;
-    note("waiting-freighter", "Preparing the take.");
+    setState("waiting-freighter", "Sign the payment in Freighter.");
     try {
-      const prepared = await fetch("/prepare", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(prepareBody(address)),
-      }).then((res) => res.json());
-      if (!prepared.ok) {
-        preview.body = prepared;
-        sessionStorage.setItem("backed.preview", JSON.stringify(preview));
-        location.reload();
-        return;
-      }
-      note("waiting-freighter", "Sign the take in Freighter.");
       const signed = await window.freighterApi.signTransaction(prepared.xdr, {
         networkPassphrase: prepared.networkPassphrase,
-        address,
+        address: payer,
       });
       if (signed.error || !signed.signedTxXdr) {
-        const message = signed.error?.message || signed.error || "Freighter did not sign the take.";
-        note("request-failed", String(message));
-        refreshSign();
+        setState("request-failed", String(signed.error?.message ?? signed.error ?? "Freighter did not sign."));
+        signBtn.disabled = false;
         return;
       }
-      const sent = await rpc("sendTransaction", { transaction: signed.signedTxXdr });
-      if (!sent.hash) throw new Error("The network did not return a transaction hash");
-      note("submitted", "Submitted. Waiting for the chain.", sent.hash);
-      const confirmed = await waitForTransaction(sent.hash);
-      if (confirmed.status === "NOT_FOUND") {
-        saveReceipt({
-          kind: "unconfirmed",
-          mode: preview.mode,
-          title: "Unconfirmed",
-          body: "The take is not confirmed. Check the hash before submitting again.",
+      const sent = await send(signed.signedTxXdr);
+      setState("submitted", "Waiting for the ledger.");
+      const status = await waitFor(sent.hash);
+      const outcome = status === "NOT_FOUND" ? null : await site.api("/result", { hash: sent.hash });
+      sessionStorage.setItem(
+        "backed.receipt",
+        JSON.stringify({
+          status,
           hash: sent.hash,
-          sold: preview.sellText,
-          min: preview.minText,
-          trader: address,
-        });
-        return;
-      }
-      const outcome = await fetch("/result", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ hash: sent.hash }),
-      }).then((res) => res.json());
-      if (confirmed.status === "SUCCESS") {
-        const bought = outcome.bought ? fromStroops(outcome.bought) : null;
-        const sold = outcome.sold ? fromStroops(outcome.sold) : null;
-        saveReceipt({
-          kind: "filled",
-          mode: preview.mode,
-          title: "Filled",
-          body: invoice
-            ? (sold ? `USDC paid. XLM spent ${sold}.` : "The exact USDC invoice filled.")
-            : (bought ? `USDC received ${bought}.` : "The signed XLM amount filled."),
-          hash: sent.hash,
-          sold: preview.sellText,
-          min: preview.minText,
-          trader: address,
-        });
-        return;
-      }
-      const named = outcome.orderId
-        ? outcome.reason === "unbacked"
-          ? ` Order ${outcome.orderId} cannot pay.`
-          : ` Order ${outcome.orderId} was refused.`
-        : "";
-      saveReceipt({
-        kind: "refused",
-        mode: preview.mode,
-        title: "Refused",
-        body: `The take refused.${named} Balances did not change.`,
-        hash: sent.hash,
-        sold: preview.sellText,
-        min: preview.minText,
-        trader: address,
-      });
+          merchant: payment.merchant,
+          invoiceId: payment.invoiceId,
+          usdc: payment.usdc,
+          payer,
+          outcome,
+        }),
+      );
+      sessionStorage.removeItem("backed.preview");
+      location.href = "/receipt";
     } catch (error) {
-      note("request-failed", error.message);
-      refreshSign();
+      setState("request-failed", error.message);
+      signBtn.disabled = false;
     }
   });
 }

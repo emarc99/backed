@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="only light" />
-    <title>Backed</title>
+    <title>Backed · Pay a USDC invoice with XLM</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -12,7 +12,7 @@
       <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
       <p class="testnet">Testnet</p>
       <nav class="nav" aria-label="Journey">
-        <a href="/take">Take</a>
+        <a href="/pay">Pay</a>
         <a href="/how">How it works</a>
         <a href="/proof">Proof</a>
       </nav>
@@ -23,84 +23,87 @@
     <main>
       <section class="stage">
         <div class="hero">
-          <p class="kicker">USDC / XLM on AXIS</p>
-          <h1>Sell XLM, <em>or pay an exact USDC invoice.</em></h1>
-          <p class="lede">A shop that must sell a fixed XLM amount, or pay an exact USDC invoice. A partial fill leaves the shop short, and a resting order leaves the payment open. The take fills, or the contract names the order that could not pay.</p>
+          <p class="kicker">USDC invoices on AXIS</p>
+          <h1>Pay a USDC invoice <em>with XLM.</em></h1>
+          <p class="lede">A merchant shares a link. The payer spends XLM, the AXIS order book converts it, and the merchant receives exactly the invoiced USDC in one transaction. Smart wallets can pay too.</p>
           <div class="cta">
-            <a class="button" href="/take">Start a take</a>
-            <a class="button ghost" href="/proof">See the proof</a>
+            <a class="button" href="/pay">Pay an invoice</a>
+            <a class="button ghost" href="/pay?request">Request a payment</a>
           </div>
         </div>
 
         <aside class="ticket" data-state="idle">
           <div class="ticket-top">
-            <p class="ticket-kicker">Take ticket</p>
-            <p class="ticket-state">Ready to preview</p>
+            <p class="ticket-kicker">Payment ticket</p>
+            <p class="ticket-state">Example</p>
           </div>
-          <p class="ticket-sell"><span class="mono">1.29</span> <small>XLM</small></p>
-          <p class="ticket-arrow">sells for at least</p>
-          <p class="ticket-min"><span class="mono">0.2</span> <small>USDC</small></p>
+          <p class="ticket-sell"><span class="mono">0.1</span> <small>USDC</small></p>
+          <p class="ticket-arrow">costs at most</p>
+          <p class="ticket-min"><span class="mono">1</span> <small>XLM</small></p>
           <div class="ticket-expect">
-            <p>Expected USDC</p>
-            <p class="mono">Live book</p>
+            <p>Merchant receives</p>
+            <p class="mono">0.1 USDC</p>
           </div>
-          <p class="ticket-note">Preview the makers before the wallet opens.</p>
+          <p class="ticket-note">The recorded demo spent 0.9 XLM and refunded the other 0.1.</p>
         </aside>
       </section>
 
       <ol class="journey">
         <li>
-          <a href="/take">
+          <a href="/pay?request">
             <span>01</span>
-            <strong>Set the take</strong>
-            <em>Sell a fixed XLM amount, or name the exact USDC invoice and the most XLM.</em>
+            <strong>Request</strong>
+            <em>The merchant enters an amount and shares the pay link.</em>
           </a>
         </li>
         <li>
-          <a href="/makers">
+          <a href="/pay">
             <span>02</span>
-            <strong>Read the makers</strong>
-            <em>See each order the quote listed, or the order that cannot pay.</em>
+            <strong>Pay</strong>
+            <em>See which AXIS orders fill the invoice, then sign one XLM transfer.</em>
           </a>
         </li>
         <li>
           <a href="/receipt">
             <span>03</span>
-            <strong>Keep the receipt</strong>
-            <em>A fill shows the USDC received. A refusal shows the hash and the order.</em>
+            <strong>Receipt</strong>
+            <em>Both sides read the same record from the contract.</em>
           </a>
         </li>
       </ol>
 
-      <section class="panel measure" aria-label="Measured AXIS records">
-        <p class="result-kicker">Measured on AXIS mainnet</p>
-        <h2>73 failed calls in the published failure window</h2>
-        <p>From 2026-11-25 04:45:11 to 2026-12-25 23:09:42, <span class="mono">https://api.axis.markets/failures</span> returned 73 records. 38 of them carry code 709. AXIS uses 709 for NotFilled, and that code does not name an unbacked maker. 31 records have reason resources. That reason does not by itself prove an under-declared footprint.</p>
-        <p class="measure-foot"><a href="/proof">See the mainnet audit, the testnet book, and the contract tests</a></p>
+      <section class="panel measure" aria-label="What the contract guarantees">
+        <p class="result-kicker">What the contract guarantees</p>
+        <h2>The exact amount arrives once, or nothing moves</h2>
+        <ul class="guarantees">
+          <li>The merchant receives exactly the invoiced USDC, or the whole transaction fails.</li>
+          <li>A paid invoice ID cannot be paid again.</li>
+          <li>The payer signs one XLM transfer with a maximum. Unused XLM comes back, and existing token allowances are never touched.</li>
+          <li>AXIS skips listed orders whose maker cannot pay.</li>
+        </ul>
+        <p class="measure-foot"><a href="/proof">See the recorded testnet payment from a smart wallet</a></p>
       </section>
 
-      <section class="contracts" aria-label="Live contracts">
+      <section class="contracts" aria-label="Contracts">
         <article>
-          <p class="contract-role">This take</p>
+          <p class="contract-role">Payments</p>
           <h2>Backed</h2>
-          <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W">CBKA54MPW5BQRS4MUB4OZMRVB5423PERDQCFZHUAELTXJWOMPMXKSS5W</a>
+          <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD">CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD</a>
         </article>
         <article>
           <p class="contract-role">Order book</p>
           <h2>AXIS</h2>
           <a class="mono" id="axis-id" href="https://stellar.expert/explorer/testnet/contract/CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS">CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS</a>
         </article>
-        <article class="unused">
-          <p class="contract-role">Not used</p>
-          <h2>Wallet guide</h2>
-          <a class="mono" id="stale-id" href="https://stellar.expert/explorer/testnet/contract/CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY">CAVICL644SJP472RBLELX2BLIXBXWPRKQL4N3E7S3YZR4BB3ERJC4XTY</a>
-          <p>This app does not use that contract.</p>
+        <article>
+          <p class="contract-role">Settles in</p>
+          <h2>USDC</h2>
+          <a class="mono" id="usdc-id" href="https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA">CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA</a>
         </article>
       </section>
     </main>
 
     <script src="/freighter-api.js"></script>
     <script src="/site.js"></script>
-    <script src="/book.js"></script>
   </body>
 </html>

@@ -12,7 +12,7 @@
       <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
       <p class="testnet">Testnet</p>
       <nav class="nav" aria-label="Journey">
-        <a href="/take">Take</a>
+        <a href="/pay">Pay</a>
         <a href="/how">How it works</a>
         <a href="/proof">Proof</a>
       </nav>
@@ -22,33 +22,29 @@
 
     <main>
       <section class="page-head">
-        <p class="kicker">03 · Keep the receipt</p>
-        <h1>The take, <em>on the record.</em></h1>
-        <p class="lede">A fill shows the USDC that arrived. A refusal names the order and leaves the balances where they were.</p>
+        <p class="kicker">03 · Receipt</p>
+        <h1>The invoice, <em>on the record.</em></h1>
+        <p class="lede">Payer and merchant read the same record from the Backed contract.</p>
       </section>
 
       <section id="receipt-empty" class="panel" hidden>
         <h2>No receipt yet</h2>
-        <p class="detail">Sign a take, or open a recorded proof hash.</p>
+        <p class="detail">Pay an invoice, or open a merchant receipt link.</p>
         <div class="actions">
-          <a class="button" href="/take">Start a take</a>
+          <a class="button" href="/pay">Pay an invoice</a>
           <a class="button ghost" href="/proof">See the proof</a>
         </div>
       </section>
 
       <section id="result" hidden>
-        <p class="result-kicker" id="result-kicker">Result</p>
+        <p class="result-kicker" id="result-kicker"></p>
         <h2 id="result-title"></h2>
-        <p id="result-body"></p>
-        <dl class="receipt-meta">
-          <div><dt id="receipt-sold-label">Sold</dt><dd id="receipt-sold" class="mono"></dd></div>
-          <div><dt id="receipt-min-label">Minimum</dt><dd id="receipt-min" class="mono"></dd></div>
-          <div><dt>Trader</dt><dd id="receipt-trader" class="mono"></dd></div>
-        </dl>
+        <p id="result-body" role="status"></p>
+        <dl class="receipt-meta" id="result-rows"></dl>
         <p id="result-hash" class="mono"></p>
         <div class="actions">
-          <a class="button" href="/take">Take again</a>
-          <a class="button ghost" href="/proof">Recorded proof</a>
+          <a class="button ghost" id="merchant-link" href="/receipt" hidden>Merchant receipt</a>
+          <a class="button" id="next-link" href="/pay">Pay another</a>
         </div>
       </section>
     </main>

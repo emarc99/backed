@@ -12,7 +12,7 @@
       <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
       <p class="testnet">Testnet</p>
       <nav class="nav" aria-label="Journey">
-        <a href="/take">Take</a>
+        <a href="/pay">Pay</a>
         <a href="/how">How it works</a>
         <a href="/proof">Proof</a>
       </nav>
@@ -23,41 +23,48 @@
     <main>
       <section class="page-head">
         <p class="kicker">How it works</p>
-        <h1>A listed order <em>can still fail to pay.</em></h1>
-        <p class="lede">AXIS keeps tokens in the maker account. An open order can stay listed after the maker spends the USDC or the allowance expires. A FillOrKill that cannot fill returns 709 NotFilled and does not name the order. Backed can sell a fixed XLM amount, or pay an exact USDC invoice. A listed order that cannot pay is dropped when the remaining makers can still fill.</p>
+        <h1>One signature, <em>exact USDC.</em></h1>
+        <p class="lede">AXIS is an on-chain order book where makers keep their tokens until a fill. Backed buys the invoice amount there and hands it to the merchant in the same transaction.</p>
       </section>
 
       <ol class="journey how">
         <li>
           <span>01</span>
-          <strong>Preview re-reads the makers</strong>
-          <em>The backend quotes a direct USDC/XLM path, then checks each order, the maker balance, and the allowance to AXIS.</em>
+          <strong>Preview simulates it</strong>
+          <em>An AXIS quote picks the orders. A simulation of the exact payment shows which orders fill and which AXIS skips.</em>
         </li>
         <li>
           <span>02</span>
-          <strong>The contract checks again</strong>
-          <em>A missing order, the wrong pair, a worse price, or a maker who cannot pay is refused before any transfer.</em>
+          <strong>You sign one transfer</strong>
+          <em>At most your maximum XLM moves into Backed. Your token allowances are not read or changed.</em>
         </li>
         <li>
           <span>03</span>
-          <strong>FillOrKill, or nothing moves</strong>
-          <em>A take that can fill opens the USDC trustline, approves the XLM, and trades. The bought USDC must meet the minimum.</em>
+          <strong>The merchant is paid</strong>
+          <em>Backed buys the exact USDC with FillOrKill, sends it on, refunds the rest and records the invoice as paid.</em>
         </li>
       </ol>
 
       <section class="panel notes">
-        <h2>What a plain AXIS fill does</h2>
-        <p>A plain Fill can skip an unbacked maker and succeed short. FillOrKill reverts with 709 NotFilled and does not name the order. Backed names that order, and the take never rests as a new order.</p>
-        <p class="mono hash">
-          Plain FillOrKill:
-          <a href="https://stellar.expert/explorer/testnet/tx/378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9">378fb105111f8ccb15648a4947aa4c9ed32d6c355a33fa7d8d13dbef9bbc63f9</a>
-        </p>
-        <div class="actions"><a class="button" href="/take">Start a take</a></div>
+        <h2>Why a contract</h2>
+        <p>A classic account can already send an exact USDC amount with a path payment, often with more liquidity. Smart wallets, such as passkey wallets, are contract accounts and cannot send classic operations. Backed gives them the same exact-amount payment, and gives every payer an on-chain receipt that blocks paying twice.</p>
+        <p>AXIS itself already skips makers that cannot pay. Backed relies on that and does not re-check orders on its own.</p>
+      </section>
+
+      <section class="panel notes">
+        <h2>Limits today</h2>
+        <ul class="guarantees">
+          <li>Testnet only.</li>
+          <li>AXIS liquidity is small, so large invoices will not fill.</li>
+          <li>This page signs with Freighter. A smart wallet signs its own authorization, as <span class="mono">npm run demo</span> does with a minimal ed25519 account contract. There is no passkey screen yet.</li>
+          <li>Anyone can pay any amount under an invoice ID. The pay link builder makes random IDs, and the merchant receipt flags an underpayment.</li>
+          <li>Spare orders cover one that died before the simulation. If an order is taken after you sign, the payment fails and nothing moves.</li>
+        </ul>
+        <div class="actions"><a class="button" href="/pay">Pay an invoice</a></div>
       </section>
     </main>
 
     <script src="/freighter-api.js"></script>
     <script src="/site.js"></script>
-    <script src="/book.js"></script>
   </body>
 </html>
