@@ -80,6 +80,23 @@ function loadKeys() {
   return keys;
 }
 
+/** Testnet Horizon and Friendbot sometimes fail for a moment. Retry anything but a client error. */
+async function retry(request) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      const status = error?.response?.status;
+      if (attempt === 5 || (status >= 400 && status < 500)) throw error;
+      await sleep(attempt * 2000);
+    }
+  }
+}
+
+const loadAccount = (publicKey) => retry(() => horizon.loadAccount(publicKey));
+// Resubmitting a signed transaction is safe: Horizon returns the first result for the same hash.
+const submitClassic = (tx) => retry(() => horizon.submitTransaction(tx));
+
 async function friendbot(target) {
   const res = await fetch(`https://friendbot.stellar.org/?addr=${target}`);
   if (!res.ok) throw new Error(`Friendbot could not fund ${target}: ${res.status}`);
@@ -87,21 +104,22 @@ async function friendbot(target) {
 
 async function ensureAccount(keypair) {
   try {
-    await horizon.loadAccount(keypair.publicKey());
-  } catch {
-    await friendbot(keypair.publicKey());
+    await loadAccount(keypair.publicKey());
+  } catch (error) {
+    if (error?.response?.status !== 404) throw error;
+    await retry(() => friendbot(keypair.publicKey()));
   }
 }
 
 async function ensureTrustline(keypair) {
-  const account = await horizon.loadAccount(keypair.publicKey());
+  const account = await loadAccount(keypair.publicKey());
   if (account.balances.some((b) => b.asset_code === "USDC" && b.asset_issuer === deployment.usdcIssuer)) return;
   const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.changeTrust({ asset: usdcAsset }))
     .setTimeout(60)
     .build();
   tx.sign(keypair);
-  await horizon.submitTransaction(tx);
+  await submitClassic(tx);
 }
 
 async function view(contractId, method, args) {
@@ -236,10 +254,10 @@ async function fundMaker(keypair, need) {
   if (held >= need) return;
   const short = need - held;
   const amount = `${short / 10_000_000n}.${(short % 10_000_000n).toString().padStart(7, "0")}`;
-  const { records } = await horizon.strictReceivePaths([Asset.native()], usdcAsset, amount).call();
+  const { records } = await retry(() => horizon.strictReceivePaths([Asset.native()], usdcAsset, amount).call());
   const best = records.sort((a, b) => Number(a.source_amount) - Number(b.source_amount))[0];
   check(best, "No testnet market sells USDC for XLM right now. Try again in a few minutes.");
-  const tx = new TransactionBuilder(await horizon.loadAccount(keypair.publicKey()), {
+  const tx = new TransactionBuilder(await loadAccount(keypair.publicKey()), {
     fee: "10000",
     networkPassphrase: Networks.TESTNET,
   })
@@ -258,7 +276,7 @@ async function fundMaker(keypair, need) {
     .setTimeout(60)
     .build();
   tx.sign(keypair);
-  await horizon.submitTransaction(tx);
+  await submitClassic(tx);
 }
 
 async function postOrder(keypair, order) {
@@ -304,7 +322,7 @@ const deadMaker = keys.DEMO_DEAD_MAKER_SECRET;
 for (const keypair of [feePayer, merchant, maker, deadMaker]) await ensureAccount(keypair);
 for (const keypair of [merchant, maker, deadMaker]) await ensureTrustline(keypair);
 const wallet = await deployWallet(feePayer, owner);
-await friendbot(wallet);
+await retry(() => friendbot(wallet));
 show("smart-wallet", { wallet, note: "contract account with one ed25519 owner, funded with XLM; no trustline" });
 await fundMaker(maker, LIVE_ORDER.usdc);
 await fundMaker(deadMaker, DEAD_ORDER.usdc);
