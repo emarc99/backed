@@ -130,11 +130,15 @@ h1 {
   letter-spacing: -0.04em;
 }
 
+.hero h1 {
+  font-size: clamp(2.6rem, 4.9vw, 4.05rem);
+  line-height: 0.98;
+}
+
 h1 em {
   display: block;
   font-style: italic;
   color: var(--action);
-  white-space: nowrap;
 }
 
 .lede {
@@ -225,6 +229,7 @@ h1 em {
   font-size: 0.92rem;
 }
 
+.ticket[data-state="live-quote"] .ticket-state,
 .ticket[data-state="preview-ready"] .ticket-state,
 .ticket[data-state="filled"] .ticket-state { color: #8ee0b4; }
 
@@ -266,23 +271,74 @@ h1 em {
 
 .modes {
   border: 0;
-  margin: 0 0 18px;
+  margin: 0 0 20px;
   padding: 0;
-  display: flex;
-  gap: 18px;
-  flex-wrap: wrap;
 }
 
 .modes legend {
-  font-weight: 700;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  color: var(--quiet);
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
-.modes label {
-  display: flex;
+.mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mode-option {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 600;
+  justify-content: center;
+  gap: 9px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.96rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.mode-option:hover {
+  border-color: var(--action);
+}
+
+.mode-option:has(input:checked) {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--action-ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.mode-option input[type="radio"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--action);
+  cursor: pointer;
+}
+
+.mode-option:has(input:checked) input[type="radio"] {
+  accent-color: #ffffff;
+}
+
+.quote-line {
+  margin: 14px 0 0;
+  color: var(--secondary);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
 }
 
 label {
@@ -309,7 +365,7 @@ label {
   pointer-events: none;
 }
 
-input {
+input:not([type="radio"]):not([type="checkbox"]) {
   display: block;
   width: 100%;
   padding: 14px 68px 14px 14px;
