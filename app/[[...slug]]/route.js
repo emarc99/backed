@@ -20,6 +20,7 @@ const pages = {
   "take.js": "take.js",
   "makers.js": "makers.js",
   "receipt.js": "receipt.js",
+  "favicon.svg": "favicon.svg",
 };
 
 export async function GET(_request, { params }) {

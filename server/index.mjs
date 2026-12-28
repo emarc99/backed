@@ -19,7 +19,7 @@ const PAGES = {
   "/how": "how.html",
   "/proof": "proof.html",
 };
-const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json" };
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml" };
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" });

@@ -6,6 +6,7 @@ const types = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
 };
 
 const files = new Set([
@@ -20,6 +21,7 @@ const files = new Set([
   "take.js",
   "makers.js",
   "receipt.js",
+  "favicon.svg",
 ]);
 
 export async function serveWeb(name) {
