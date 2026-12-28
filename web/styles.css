@@ -397,15 +397,21 @@ input:not([type="radio"]):not([type="checkbox"]) {
 
 .link-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 8px 0 10px;
 }
 
 .link-row input:not([type="radio"]):not([type="checkbox"]) {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   padding: 10px 12px;
   font-size: 0.85rem;
+}
+
+.link-row button,
+.link-row a.button {
+  white-space: nowrap;
 }
 
 .quote-line:empty,

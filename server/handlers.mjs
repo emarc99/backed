@@ -35,13 +35,33 @@ const SPARE_ORDERS = 2;
 const MAX_INCLUSION_FEE = "10000";
 const root = path.dirname(fileURLToPath(import.meta.url));
 export const deployment = JSON.parse(await readFile(path.join(root, "..", "deployments.json"), "utf8"));
+const serverRpcUrl = process.env.RPC_URL?.trim() || deployment.rpcUrl;
 const api = new AxisApiClient(deployment.axisApi);
-const server = new rpc.Server(deployment.rpcUrl);
+const server = new rpc.Server(serverRpcUrl);
 const reader = new AxisContractClient({
-  rpcUrl: deployment.rpcUrl,
+  rpcUrl: serverRpcUrl,
   contractId: deployment.axis,
   networkPassphrase: Networks.TESTNET,
 });
+
+function isBusyRpc(error) {
+  const message = String(error?.message ?? error ?? "");
+  return /preflight|queue|too busy|rate limit|429|502|503|504/i.test(message);
+}
+
+async function simulateWithRetry(tx, attempts = 3) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const sim = await server.simulateTransaction(tx);
+      if (!rpc.Api.isSimulationError(sim) || !isBusyRpc(sim.error) || i === attempts - 1) {
+        return sim;
+      }
+    } catch (error) {
+      if (!isBusyRpc(error) || i === attempts - 1) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
+  }
+}
 
 const address = (value) => new Address(value).toScVal();
 const i128 = (value) => nativeToScVal(value, { type: "i128" });
@@ -55,7 +75,7 @@ async function simulateView(contractId, method, args) {
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  return server.simulateTransaction(tx);
+  return simulateWithRetry(tx);
 }
 
 /** The on-chain receipt for a merchant's invoice, or null. */
@@ -149,7 +169,7 @@ async function simulatePayment({ payer, merchant, invoiceId, usdc, maxXlm, order
     )
     .setTimeout(300)
     .build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await simulateWithRetry(tx);
   if (rpc.Api.isSimulationError(sim)) {
     return { ok: false, reason: errorReason(contractCode(sim.error)), ...axisOutcome(sim.events) };
   }

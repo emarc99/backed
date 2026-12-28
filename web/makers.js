@@ -65,6 +65,7 @@ if (!stored) {
 
   function refuse(reason) {
     prepared = null;
+    signBtn.textContent = "Sign and pay";
     signBtn.disabled = true;
     $("preview").dataset.kind = "refused";
     $("makers-title").textContent = "This payment cannot go through";
@@ -80,6 +81,7 @@ if (!stored) {
   async function prepare() {
     const payer = site.storedAddress();
     if (!payer) return null;
+    signBtn.textContent = "Sign and pay";
     signBtn.disabled = true;
     setState("quoting", "Simulating the payment from your account.");
     const result = await site
@@ -117,8 +119,13 @@ if (!stored) {
     refuse(body);
   } else {
     showSpend(body.xlmSpent);
-    if (site.storedAddress()) prepare();
-    else setState("preview-ready", "Simulated from a test account. Connect Freighter to pay, or see How it works for contract wallets.");
+    if (site.storedAddress()) {
+      prepare();
+    } else {
+      signBtn.textContent = "Connect Freighter to pay";
+      signBtn.disabled = false;
+      setState("preview-ready", "Simulated from a test account. Connect Freighter to pay, or see How it works for contract wallets.");
+    }
     window.addEventListener("backed-wallet", () => {
       if (!prepared && site.storedAddress()) prepare();
     });
@@ -158,6 +165,15 @@ if (!stored) {
   }
 
   signBtn.addEventListener("click", async () => {
+    if (!site.storedAddress()) {
+      signBtn.disabled = true;
+      const connected = await site.connectWallet().catch(() => null);
+      if (!connected) {
+        signBtn.textContent = "Connect Freighter to pay";
+        signBtn.disabled = false;
+      }
+      return;
+    }
     if (!prepared || Date.now() - prepared.at > PREPARED_TTL_MS) {
       if (await prepare()) $("detail").textContent = "Refreshed. Check the orders, then sign.";
       return;

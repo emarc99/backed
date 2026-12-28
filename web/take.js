@@ -4,6 +4,12 @@ const STATE_LABELS = { idle: "Draft", quoting: "Quoting", "live-quote": "Live qu
 let maxEdited = false;
 let quoteTimer = 0;
 let quoteSeq = 0;
+let lastPreview = null;
+const PREVIEW_CACHE_MS = 30_000;
+
+function previewKey(req) {
+  return JSON.stringify([req.merchant, req.invoiceId, req.usdc, req.payer ?? "", req.maxXlm ?? ""]);
+}
 
 const mode = () => (document.querySelector("input[name=mode]:checked").value === "request" ? "request" : "pay");
 
@@ -62,6 +68,7 @@ async function refreshQuote() {
   const body = await site.api("/preview", request).catch(() => ({ reason: "server-error" }));
   if (seq !== quoteSeq) return;
   if (body.reason === "already-paid") {
+    lastPreview = null;
     $("quote-line").textContent = "";
     $("ticket-quote").textContent = "—";
     setState("filled", "This invoice is already paid.");
@@ -72,6 +79,7 @@ async function refreshQuote() {
     return;
   }
   if (!body.ok) {
+    lastPreview = null;
     $("quote-line").textContent = "";
     $("ticket-quote").textContent = "—";
     return setState("preview-refused", site.reasonText(body));
@@ -79,6 +87,8 @@ async function refreshQuote() {
   $("quote-line").textContent = `About ${site.fromStroops(body.quotedXlm)} XLM on AXIS right now.`;
   $("ticket-quote").textContent = `${site.fromStroops(body.quotedXlm)} XLM`;
   if (!maxEdited) $("max-xlm").value = site.fromStroops(body.maxXlm);
+  const resolvedReq = { ...request, maxXlm: $("max-xlm").value ? site.toStroops($("max-xlm").value) : body.maxXlm };
+  lastPreview = { key: previewKey(resolvedReq), body, at: Date.now() };
   syncTicket();
   setState("live-quote", "Check the orders to see who would fill this payment.");
 }
@@ -102,6 +112,7 @@ async function refreshLink() {
   if (status && !status.ok) return setState("request-failed", site.reasonText(status));
   const link = `${location.origin}/pay?${new URLSearchParams({ to: merchant, amount, invoice })}`;
   $("pay-link").value = link;
+  $("open-link").href = link;
   // The amount lets the receipt page flag an underpayment.
   $("receipt-link").href = `/receipt?${new URLSearchParams({ merchant, invoice, amount })}`;
   $("link-box").hidden = false;
@@ -111,6 +122,7 @@ async function refreshLink() {
 }
 
 function scheduleQuote() {
+  lastPreview = null;
   syncTicket();
   clearTimeout(quoteTimer);
   quoteTimer = setTimeout(refreshQuote, 500);
@@ -178,8 +190,17 @@ $("pay-form").addEventListener("submit", async (event) => {
     return setState("request-failed", error.message);
   }
   $("preview-btn").disabled = true;
-  setState("quoting", "Simulating the payment on AXIS.");
-  const body = await site.api("/preview", request).catch(() => ({ ok: false, reason: "server-error" }));
+  const cached =
+    lastPreview &&
+    lastPreview.key === previewKey(request) &&
+    Date.now() - lastPreview.at < PREVIEW_CACHE_MS
+      ? lastPreview.body
+      : null;
+  let body = cached;
+  if (!body) {
+    setState("quoting", "Simulating the payment on AXIS.");
+    body = await site.api("/preview", request).catch(() => ({ ok: false, reason: "server-error" }));
+  }
   sessionStorage.setItem(
     "backed.preview",
     JSON.stringify({

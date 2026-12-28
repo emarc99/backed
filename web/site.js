@@ -38,14 +38,14 @@ function shortAddress(address) {
 }
 
 function storedAddress() {
-  return sessionStorage.getItem(walletKey);
+  return localStorage.getItem(walletKey);
 }
 
 function setWallet(address) {
   const wallet = document.getElementById("wallet");
   const button = document.getElementById("connect-btn");
   if (address) {
-    sessionStorage.setItem(walletKey, address);
+    localStorage.setItem(walletKey, address);
     if (wallet) wallet.textContent = shortAddress(address);
     if (button) button.textContent = "Freighter connected";
   } else if (wallet) {
