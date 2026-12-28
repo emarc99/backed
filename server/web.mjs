@@ -20,9 +20,6 @@ const files = new Set([
   "take.js",
   "makers.js",
   "receipt.js",
-  "book.js",
-  "book.json",
-  "mainnet-audit.json",
 ]);
 
 export async function serveWeb(name) {

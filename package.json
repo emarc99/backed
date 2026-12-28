@@ -3,17 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "read-order": "node scripts/read-order.mjs",
-    "fill-or-kill": "node scripts/fill-or-kill.mjs",
-    "fill-or-kill-miss": "node scripts/fill-or-kill-miss.mjs",
     "start": "node server/index.mjs",
     "dev": "next dev",
     "build": "next build",
     "start:next": "next start",
-    "test": "cargo test && node --test server/backing.test.mjs",
+    "test": "cargo test && node --test server/*.test.mjs",
     "demo": "node scripts/demo.mjs",
-    "measure-book": "node scripts/measure-book.mjs",
-    "measure-mainnet": "node scripts/measure-mainnet.mjs"
+    "deploy": "node scripts/deploy.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

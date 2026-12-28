@@ -4,6 +4,7 @@ export const runtime = "nodejs";
 
 const pages = {
   "": "index.html",
+  pay: "take.html",
   take: "take.html",
   "take.html": "take.html",
   makers: "makers.html",
@@ -19,9 +20,6 @@ const pages = {
   "take.js": "take.js",
   "makers.js": "makers.js",
   "receipt.js": "receipt.js",
-  "book.js": "book.js",
-  "book.json": "book.json",
-  "mainnet-audit.json": "mainnet-audit.json",
 };
 
 export async function GET(_request, { params }) {

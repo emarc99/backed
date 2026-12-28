@@ -1,4 +1,5 @@
 import { encodeJson } from "../server/handlers.mjs";
+import { errorResponse } from "../server/payments.mjs";
 
 export function json(body, status = 200) {
   return new Response(encodeJson(body), {
@@ -11,6 +12,7 @@ export async function handle(work) {
   try {
     return json(await work());
   } catch (error) {
-    return json({ ok: false, reason: "request-failed", detail: error.message }, 500);
+    const { status, body } = errorResponse(error);
+    return json(body, status);
   }
 }

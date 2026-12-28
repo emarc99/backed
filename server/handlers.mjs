@@ -1,3 +1,5 @@
+// Payment API: quote on AXIS, simulate pay_invoice, hand the unsigned transaction to the wallet.
+// The server holds no keys.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,17 +10,31 @@ import {
   BASE_FEE,
   Contract,
   Networks,
+  StrKey,
   TransactionBuilder,
   nativeToScVal,
   rpc,
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { inspectListed, previewBuy, previewOrders, previewWithEviction } from "./backing.mjs";
+import {
+  InputError,
+  MAX_ORDERS,
+  contractCode,
+  errorReason,
+  parseAddress,
+  parseInvoiceId,
+  parseOrderIds,
+  parseStroops,
+  suggestedMaxXlm,
+} from "./payments.mjs";
 
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const SPARE_ORDERS = 2;
+// A bid, not the price paid. The 100-stroop minimum can be left out of busy testnet ledgers.
+const MAX_INCLUSION_FEE = "10000";
 const root = path.dirname(fileURLToPath(import.meta.url));
-const deployment = JSON.parse(await readFile(path.join(root, "..", "deployments.json"), "utf8"));
+export const deployment = JSON.parse(await readFile(path.join(root, "..", "deployments.json"), "utf8"));
 const api = new AxisApiClient(deployment.axisApi);
 const server = new rpc.Server(deployment.rpcUrl);
 const reader = new AxisContractClient({
@@ -27,21 +43,79 @@ const reader = new AxisContractClient({
   networkPassphrase: Networks.TESTNET,
 });
 
-const ERRORS = {
-  1: "invalid-amount",
-  2: "empty-orders",
-  3: "duplicate-order",
-  4: "too-many-orders",
-  5: "missing",
-  6: "wrong-pair",
-  7: "worse-price",
-  8: "unbacked",
-  9: "cannot-fill",
-  10: "below-minimum",
-  11: "remainder-left",
-  12: "expired",
-  13: "too-many-hops",
-};
+const address = (value) => new Address(value).toScVal();
+const i128 = (value) => nativeToScVal(value, { type: "i128" });
+const text = (value) => nativeToScVal(value, { type: "string" });
+
+async function simulateView(contractId, method, args) {
+  const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), {
+    fee: BASE_FEE,
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(30)
+    .build();
+  return server.simulateTransaction(tx);
+}
+
+/** The on-chain receipt for a merchant's invoice, or null. */
+export async function invoiceRecord(merchant, invoiceId) {
+  const sim = await simulateView(deployment.backed, "invoice", [address(merchant), text(invoiceId)]);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  const record = scValToNative(sim.result.retval);
+  if (!record) return null;
+  return {
+    payer: record.payer,
+    usdc: record.usdc_amount.toString(),
+    xlm: record.xlm_spent.toString(),
+    ledger: Number(record.ledger),
+    paidAt: Number(record.paid_at),
+  };
+}
+
+async function merchantCanReceive(merchant) {
+  const sim = await simulateView(deployment.usdc, "authorized", [address(merchant)]);
+  return !rpc.Api.isSimulationError(sim) && scValToNative(sim.result.retval) === true;
+}
+
+function readEvents(events) {
+  const parsed = [];
+  for (const item of events ?? []) {
+    const diagnostic = typeof item === "string" ? xdr.DiagnosticEvent.fromXDR(item, "base64") : item;
+    const event = diagnostic.event;
+    const body = event.body.value ?? event.body.v0;
+    let topics;
+    let data;
+    try {
+      topics = body.topics.map((topic) => scValToNative(topic));
+      data = scValToNative(body.data);
+    } catch {
+      continue;
+    }
+    const id = event.contractId;
+    parsed.push({
+      contractId: id ? StrKey.encodeContract(Buffer.from(id.value ?? id)) : null,
+      topics,
+      data,
+    });
+  }
+  return parsed;
+}
+
+/** What AXIS reported: the orders it filled (and their makers) and the ones it skipped. */
+export function axisOutcome(events) {
+  const fromAxis = readEvents(events).filter((event) => event.contractId === deployment.axis);
+  const fills = fromAxis
+    .filter((event) => event.topics[0] === "trade")
+    .map(({ data: [order, , maker, xlm, usdc] }) => ({
+      id: String(order),
+      maker,
+      xlm: String(xlm),
+      usdc: String(usdc),
+    }));
+  const skipped = fromAxis.filter((event) => event.topics[0] === "skip").map((event) => String(event.data));
+  return { fills, skipped };
+}
 
 async function liveAxis() {
   const res = await fetch(`${deployment.axisApi}/contract`);
@@ -54,328 +128,181 @@ async function liveAxis() {
   return body;
 }
 
-async function tokenView(contractId, method, args) {
-  const contract = new Contract(contractId);
-  const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), {
-    fee: BASE_FEE,
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+async function simulatePayment({ payer, merchant, invoiceId, usdc, maxXlm, orderIds }) {
+  let source;
+  try {
+    source = await server.getAccount(payer);
+  } catch {
+    return { ok: false, reason: "account-not-funded", fills: [], skipped: [] };
+  }
+  const tx = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(
+      new Contract(deployment.backed).call(
+        "pay_invoice",
+        address(payer),
+        address(merchant),
+        text(invoiceId),
+        i128(usdc),
+        i128(maxXlm),
+        nativeToScVal(orderIds, { type: "u128" }),
+      ),
+    )
+    .setTimeout(300)
     .build();
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
-  return scValToNative(sim.result.retval);
-}
-
-async function makerFunds(owner) {
-  const balance = await tokenView(deployment.usdc, "balance", [new Address(owner).toScVal()]);
-  const allowance = await tokenView(deployment.usdc, "allowance", [
-    new Address(owner).toScVal(),
-    new Address(deployment.axis).toScVal(),
-  ]);
-  return { balance: BigInt(balance), allowance: BigInt(allowance) };
-}
-
-function directPath(quote) {
-  if (quote.status !== "success") {
-    return { ok: false, reason: "quote-failed", detail: quote.error ?? quote.status };
+  if (rpc.Api.isSimulationError(sim)) {
+    return { ok: false, reason: errorReason(contractCode(sim.error)), ...axisOutcome(sim.events) };
   }
-  const direct = quote.paths.find((item) => item.path?.length === 1 && item.path[0].buying === deployment.usdc);
-  if (!direct) return { ok: false, reason: "quote-failed", detail: "No direct USDC/XLM path" };
-  return { ok: true, path: direct };
+  const receipt = scValToNative(sim.result.retval);
+  return { ok: true, tx, sim, xlmSpent: receipt.xlm_spent.toString(), ...axisOutcome(sim.events) };
 }
 
-async function quoteSell(amount) {
-  const quote = await api.quoteSell({
-    sellingAsset: "XLM",
-    buyingAsset: `USDC:${deployment.usdcIssuer}`,
-    amount: amount.toString(),
-    direct: true,
-  });
-  return directPath(quote);
-}
-
-async function quoteBuy(amount) {
+/** AXIS's direct XLM route to an exact USDC amount, or the reason there is none. */
+async function quoteExact(usdc) {
   const quote = await api.quoteBuy({
     sellingAsset: "XLM",
     buyingAsset: `USDC:${deployment.usdcIssuer}`,
-    amount: amount.toString(),
+    amount: usdc.toString(),
     direct: true,
   });
-  return directPath(quote);
+  const route =
+    quote.status === "success"
+      ? quote.paths?.find((item) => item.path?.length === 1 && item.path[0].buying === deployment.usdc)
+      : null;
+  return route
+    ? { orders: route.path[0].orders.map(String), xlm: BigInt(route.sold) }
+    : { error: quote.error ?? quote.status };
 }
 
-function modeOf(body) {
-  return body.mode === "invoice" ? "invoice" : "sell";
-}
-
-function shouldEvict(body) {
-  return body.evict !== false;
-}
-
-async function listedOrders(ids) {
-  if (ids.length === 0) return { ok: false, reason: "quote-failed", detail: "Quote listed no orders" };
-  if (ids.length > 20) return { ok: false, reason: "too-many-orders" };
-
-  const orders = [];
-  const balances = new Map();
-  for (const id of ids) {
-    const order = await reader.order(id);
-    if (!order) {
-      orders.push({ id: id.toString(), missing: true });
-      continue;
-    }
-    if (order.selling !== deployment.usdc || order.buying !== deployment.xlm) {
-      orders.push({
-        id: id.toString(),
-        owner: order.owner,
-        amount: BigInt(order.amount),
-        price: BigInt(order.price),
-        wrongPair: true,
-      });
-      continue;
-    }
-    if (!balances.has(order.owner)) balances.set(order.owner, await makerFunds(order.owner));
-    orders.push({
-      id: id.toString(),
-      owner: order.owner,
-      amount: BigInt(order.amount),
-      price: BigInt(order.price),
-      expires: BigInt(order.expires ?? 0),
-    });
-  }
-  return { ok: true, orders, balances };
+function describeOrders(orderIds, known, outcome) {
+  return orderIds.map((id) => {
+    const fill = outcome.fills.find((item) => item.id === id);
+    if (fill) return { id, maker: fill.maker, usdc: fill.usdc, status: "fills" };
+    const status = outcome.skipped.includes(id) ? "skipped" : "spare";
+    return { id, maker: known.get(id)?.owner ?? null, usdc: null, status };
+  });
 }
 
 export async function preview(body) {
-  const mode = modeOf(body);
+  const merchant = parseAddress(body.merchant, "merchant");
+  const invoiceId = parseInvoiceId(body.invoiceId);
+  const usdc = parseStroops(body.usdc, "usdc");
+  const payer = body.payer ? parseAddress(body.payer, "payer") : null;
+  const requestedMax = body.maxXlm ? parseStroops(body.maxXlm, "maxXlm") : null;
+
   await liveAxis();
+  const paid = await invoiceRecord(merchant, invoiceId);
+  if (paid) return { ok: false, reason: "already-paid", receipt: paid };
+  if (!(await merchantCanReceive(merchant))) return { ok: false, reason: "merchant-cannot-receive" };
 
-  let ids;
-  if (Array.isArray(body.orderIds) && body.orderIds.length > 0) {
-    ids = body.orderIds.map((id) => BigInt(id));
-  } else if (mode === "invoice") {
-    const exactUsdc = BigInt(body.exactUsdc);
-    if (exactUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
-    const quoted = await quoteBuy(exactUsdc);
-    if (!quoted.ok) return quoted;
-    ids = quoted.path.path[0].orders.map((id) => BigInt(id));
-  } else {
-    const sellXlm = BigInt(body.sellXlm);
-    if (sellXlm <= 0n) return { ok: false, reason: "invalid-amount" };
-    const quoted = await quoteSell(sellXlm);
-    if (!quoted.ok) return quoted;
-    ids = quoted.path.path[0].orders.map((id) => BigInt(id));
-  }
+  const [quoted, wider] = await Promise.all([quoteExact(usdc), quoteExact(usdc * 2n)]);
+  if (quoted.error) return { ok: false, reason: "quote-failed", detail: quoted.error };
+  // A few orders from a quote for twice the amount cover one that dies before the payment.
+  const spares = (wider.orders ?? []).filter((id) => !quoted.orders.includes(id)).slice(0, SPARE_ORDERS);
+  const orderIds = [...quoted.orders, ...spares].slice(0, MAX_ORDERS);
+  const known = new Map(await Promise.all(orderIds.map(async (id) => [id, await reader.order(BigInt(id))])));
+  const prices = [...known.values()].filter(Boolean).map((order) => BigInt(order.price));
+  const maxXlm = requestedMax ?? suggestedMaxXlm(quoted.xlm, usdc, prices);
 
-  const listed = await listedOrders(ids);
-  if (!listed.ok) return listed;
-  const { closeTime } = await server.getLatestLedger();
-  const now = BigInt(closeTime);
-
-  const evict = shouldEvict(body);
-  if (mode === "invoice") {
-    const exactUsdc = BigInt(body.exactUsdc);
-    const maxXlm = BigInt(body.maxXlm);
-    if (exactUsdc <= 0n || maxXlm <= 0n) return { ok: false, reason: "invalid-amount" };
-    return previewWithEviction((orders) => {
-      const bad = inspectListed(orders, now);
-      if (bad) return bad;
-      return previewBuy({
-        orders,
-        exactUsdc,
-        maxXlm,
-        axisId: deployment.axis,
-        balances: listed.balances,
-      });
-    }, listed.orders, evict);
-  }
-
-  const sellXlm = BigInt(body.sellXlm);
-  const minUsdc = BigInt(body.minUsdc);
-  if (sellXlm <= 0n || minUsdc <= 0n) return { ok: false, reason: "invalid-amount" };
-  return previewWithEviction((orders) => {
-    const bad = inspectListed(orders, now);
-    if (bad) return bad;
-    return previewOrders({
-      orders,
-      sellXlm,
-      minUsdc,
-      axisId: deployment.axis,
-      balances: listed.balances,
-    });
-  }, listed.orders, evict);
-}
-
-function decodeDiagnostic(item) {
-  if (!item) return null;
-  if (typeof item === "string") {
-    try {
-      return xdr.DiagnosticEvent.fromXDR(item, "base64");
-    } catch {
-      return null;
-    }
-  }
-  if (item.event) return item;
-  return null;
-}
-
-function refuseFields(data) {
-  if (Array.isArray(data) && data.length >= 2) {
-    return { orderId: data[0], code: Number(data[1]) };
-  }
-  if (data && typeof data === "object") {
-    const orderId = data.order_id ?? data.orderId;
-    if (orderId !== undefined && orderId !== null) {
-      return { orderId, code: Number(data.code) };
-    }
-  }
-  return null;
-}
-
-function refuseFromEvents(events) {
-  for (const item of events ?? []) {
-    const parsed = decodeDiagnostic(item);
-    if (!parsed) continue;
-    const event = parsed.event ?? parsed;
-    const body = event.body?.v0;
-    if (!body?.topics?.length) continue;
-    let topics;
-    try {
-      topics = body.topics.map((topic) => scValToNative(topic));
-    } catch {
-      continue;
-    }
-    if (topics[0] !== "refuse") continue;
-    let data;
-    try {
-      data = scValToNative(body.data);
-    } catch {
-      continue;
-    }
-    const fields = refuseFields(data);
-    if (!fields) continue;
-    return {
-      hop: Number(topics[1] ?? 0),
-      index: Number(topics[2] ?? 0),
-      orderId: fields.orderId.toString(),
-      code: fields.code,
-    };
-  }
-  return null;
-}
-
-function refusalFromSimulation(sim) {
-  const text = sim.error ?? "";
-  const events = JSON.stringify(sim.events ?? []);
-  const named = refuseFromEvents(sim.events);
-  const namedByBacked =
-    Boolean(named) ||
-    events.includes(`"symbol":"take"`) ||
-    events.includes(`"symbol":"take_exact_in"`) ||
-    events.includes(`"symbol":"pay_exact_out"`);
-  const codeMatch = text.match(/Error\(Contract, #(\d+)\)/);
-  const code = codeMatch ? Number(codeMatch[1]) : null;
-  const fromBacked = namedByBacked && code !== null && ERRORS[code] && !events.includes("transfer_from");
+  // Simulate as the connected wallet, or as a funded test account when there is none yet.
+  const simulatedAs = payer && StrKey.isValidEd25519PublicKey(payer) ? payer : deployment.simulator;
+  const outcome = await simulatePayment({
+    payer: simulatedAs,
+    merchant,
+    invoiceId,
+    usdc,
+    maxXlm,
+    orderIds: orderIds.map((id) => BigInt(id)),
+  });
   return {
-    ok: false,
-    reason: fromBacked ? ERRORS[code] : "simulation-failed",
-    orderId: named?.orderId ?? null,
-    detail: text,
+    ok: outcome.ok,
+    reason: outcome.reason,
+    quotedXlm: quoted.xlm.toString(),
+    maxXlm: maxXlm.toString(),
+    xlmSpent: outcome.xlmSpent,
+    simulatedAsPayer: simulatedAs === payer,
+    orderIds,
+    orders: describeOrders(orderIds, known, outcome),
   };
 }
 
-function contractError(tx) {
-  const text = JSON.stringify(tx.diagnosticEventsXdr ?? []);
-  const match = text.match(/"contract":(\d+)/);
-  return match ? Number(match[1]) : null;
+/** Builds the unsigned pay_invoice transaction for the exact orders the preview showed. */
+export async function prepare(body) {
+  const payer = parseAddress(body.payer, "payer");
+  if (!StrKey.isValidEd25519PublicKey(payer)) {
+    throw new InputError("invalid-address", "Freighter signs for G... accounts. Contract wallets sign their own authorization.");
+  }
+  const request = {
+    payer,
+    merchant: parseAddress(body.merchant, "merchant"),
+    invoiceId: parseInvoiceId(body.invoiceId),
+    usdc: parseStroops(body.usdc, "usdc"),
+    maxXlm: parseStroops(body.maxXlm, "maxXlm"),
+    orderIds: parseOrderIds(body.orderIds),
+  };
+  await liveAxis();
+  const outcome = await simulatePayment(request);
+  if (!outcome.ok) return { ok: false, reason: outcome.reason, skipped: outcome.skipped };
+  return {
+    ok: true,
+    xdr: rpc.assembleTransaction(outcome.tx, outcome.sim).build().toXDR(),
+    networkPassphrase: Networks.TESTNET,
+    xlmSpent: outcome.xlmSpent,
+    fills: outcome.fills,
+    skipped: outcome.skipped,
+  };
 }
 
-export async function takeResult(body) {
-  if (!body.hash) return { ok: false, reason: "invalid-amount", detail: "hash is required" };
+export async function result(body) {
+  if (typeof body.hash !== "string" || !/^[0-9a-f]{64}$/i.test(body.hash)) {
+    throw new InputError("invalid-hash", "hash must be 64 hex characters.");
+  }
   const tx = await server.getTransaction(body.hash);
   if (tx.status === "NOT_FOUND") return { ok: false, status: "NOT_FOUND" };
   if (tx.status === "SUCCESS") {
-    const value = scValToNative(tx.returnValue);
+    const receipt = tx.returnValue ? scValToNative(tx.returnValue) : null;
+    if (!receipt?.usdc_amount) return { ok: false, status: "SUCCESS", reason: "not-a-payment" };
     return {
       ok: true,
       status: "SUCCESS",
-      sold: value[0].toString(),
-      bought: value[1].toString(),
+      usdc: receipt.usdc_amount.toString(),
+      xlm: receipt.xlm_spent.toString(),
+      skipped: axisOutcome(tx.diagnosticEventsXdr).skipped,
     };
   }
-  const named = refuseFromEvents(tx.diagnosticEventsXdr);
-  const orderId = named?.orderId ?? null;
-  const reason = ERRORS[named?.code ?? contractError(tx)] ?? "refused";
-  return { ok: false, status: "FAILED", reason, orderId, hop: named?.hop ?? null, index: named?.index ?? null };
+  const failure = readEvents(tx.diagnosticEventsXdr).find(
+    (event) => event.topics[0] === "error" && event.topics[1]?.code !== undefined,
+  );
+  return { ok: false, status: "FAILED", reason: errorReason(failure ? Number(failure.topics[1].code) : null) };
 }
 
-function callArgs(body, checked, liveUntil) {
-  const ids = nativeToScVal(
-    checked.orders.map((order) => BigInt(order.id)),
-    { type: "u128" },
-  );
-  if (modeOf(body) === "invoice") {
-    return {
-      method: "pay_exact_out",
-      args: [
-        new Address(body.trader).toScVal(),
-        new Address(deployment.xlm).toScVal(),
-        new Address(deployment.usdc).toScVal(),
-        nativeToScVal(BigInt(body.exactUsdc), { type: "i128" }),
-        nativeToScVal(BigInt(body.maxXlm), { type: "i128" }),
-        ids,
-        nativeToScVal(liveUntil, { type: "u32" }),
+/** The payment's transaction hash, while the RPC still keeps the event. */
+async function paymentHash(merchant, invoiceId, ledger) {
+  try {
+    const response = await server.getEvents({
+      startLedger: ledger,
+      filters: [
+        {
+          type: "contract",
+          contractIds: [deployment.backed],
+          topics: [[xdr.ScVal.scvSymbol("invoice_paid").toXDR("base64"), address(merchant).toXDR("base64")]],
+        },
       ],
-    };
+      limit: 100,
+    });
+    const event = response.events.find((item) => scValToNative(item.value).invoice_id === invoiceId);
+    return event?.txHash ?? null;
+  } catch {
+    return null;
   }
-  return {
-    method: "take",
-    args: [
-      new Address(body.trader).toScVal(),
-      nativeToScVal(BigInt(body.sellXlm), { type: "i128" }),
-      nativeToScVal(BigInt(body.minUsdc), { type: "i128" }),
-      ids,
-      nativeToScVal(liveUntil, { type: "u32" }),
-    ],
-  };
 }
 
-export async function prepare(body) {
-  if (!body.trader) return { ok: false, reason: "invalid-amount", detail: "trader is required" };
-  const checked = await preview(body);
-  if (!checked.ok) return checked;
-
-  const source = await server.getAccount(body.trader);
-  const { sequence } = await server.getLatestLedger();
-  const liveUntil = sequence + 1_000;
-  const contract = new Contract(deployment.backed);
-  const call = callArgs(body, checked, liveUntil);
-  const tx = new TransactionBuilder(source, {
-    fee: BASE_FEE,
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(contract.call(call.method, ...call.args))
-    .setTimeout(60)
-    .build();
-
-  const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) {
-    return refusalFromSimulation(sim);
-  }
-
-  const prepared = rpc.assembleTransaction(tx, sim).build();
-  const auth = (sim.result?.auth ?? []).map((entry) =>
-    (typeof entry.toXDR === "function" ? entry : xdr.SorobanAuthorizationEntry.fromXDR(entry, "base64")).toXDR("base64"),
-  );
-  return {
-    ok: true,
-    xdr: prepared.toXDR(),
-    auth,
-    networkPassphrase: Networks.TESTNET,
-    preview: checked,
-  };
+export async function invoiceStatus(query) {
+  const merchant = parseAddress(query.merchant, "merchant");
+  const invoiceId = parseInvoiceId(query.invoice);
+  const receipt = await invoiceRecord(merchant, invoiceId);
+  if (!receipt) return { ok: true, paid: false, canReceive: await merchantCanReceive(merchant) };
+  return { ok: true, paid: true, receipt, hash: await paymentHash(merchant, invoiceId, receipt.ledger) };
 }
 
 export async function health() {
@@ -387,7 +314,6 @@ export async function health() {
     usdc: deployment.usdc,
     xlm: deployment.xlm,
     frozen: live.frozen,
-    staleWalletGuideAxis: deployment.staleWalletGuideAxis,
     rpcUrl: deployment.rpcUrl,
   };
 }
