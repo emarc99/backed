@@ -9,6 +9,10 @@ Pay an exact USDC invoice with XLM on Stellar testnet. It is for merchants and i
 
 A merchant shares a pay link. The payer spends XLM, the [AXIS](https://axis.markets) order book converts it, and the merchant receives exactly the invoiced USDC in one transaction. Each `(merchant, invoice_id)` can be paid once. It works for classic accounts and for smart wallets (contract accounts), which cannot send classic path payments.
 
+**Live app:** https://backed-hazel.vercel.app
+
+To try it without a wallet, open a [pay link for 0.1 USDC](https://backed-hazel.vercel.app/pay?to=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&amount=0.1&invoice=TRY-1) and click **Check the orders**, or read a [paid invoice](https://backed-hazel.vercel.app/receipt?merchant=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&invoice=DEMO-3ABC5341&amount=0.1) from the contract.
+
 ## Proof on testnet
 
 Recorded by `npm run demo` (a staged test, see [Limits](#limits)):
@@ -38,7 +42,7 @@ npm start         # http://127.0.0.1:8787
 
 Env vars (see `.env.example`): `DEMO_*_SECRET` are created by the demo; `PORT` changes the local port; `DEPLOYER_SECRET` is used by `npm run deploy`; `RPC_URL` optionally points the server at a private testnet RPC. `npm run build` builds the Next.js app that runs on Vercel.
 
-## Using the app
+## How it works
 
 1. **Request** (`/pay?request`): enter your address and amount, copy the pay link. Your account needs a USDC trustline.
 2. **Pay** (open the link): the app quotes on AXIS and lists the orders, then simulates the payment to show which fill and which AXIS skips. You sign that exact order list with Freighter.
