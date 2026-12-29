@@ -1,6 +1,11 @@
-# Backed
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/backed-logo-dark.svg">
+    <img src="brand/backed-logo.png" alt="Backed" width="320">
+  </picture>
+</h1>
 
-Pay an exact USDC invoice with XLM on Stellar testnet.
+Pay an exact USDC invoice with XLM on Stellar testnet. It is for merchants and invoicing tools that price in USDC and have customers holding XLM, including customers on smart wallets.
 
 A merchant shares a pay link. The payer spends XLM, the [AXIS](https://axis.markets) order book converts it, and the merchant receives exactly the invoiced USDC in one transaction. Each `(merchant, invoice_id)` can be paid once. It works for classic accounts and for smart wallets (contract accounts), which cannot send classic path payments.
 
