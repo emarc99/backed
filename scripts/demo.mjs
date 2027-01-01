@@ -1,10 +1,6 @@
-// Staged testnet demo: a smart wallet (contract account) pays a merchant an exact USDC invoice with
-// XLM on AXIS, with a dead order listed first. The script posts both maker orders itself, priced far
-// above the market so trading bots leave them alone, and cancels them before it exits.
+// A merchant issues a testnet invoice. A disposable smart wallet pays it with XLM through AXIS,
+// skipping a dead order. Only this run's two short-lived orders are matched and cancelled.
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { AxisContractClient, OrderKind } from "@axis-markets/client";
 import {
   Account,
@@ -16,8 +12,10 @@ import {
   Keypair,
   Networks,
   Operation,
+  StrKey,
   TransactionBuilder,
   authorizeEntry,
+  contract,
   nativeToScVal,
   rpc,
   scValToNative,
@@ -26,8 +24,15 @@ import {
 import { axisOutcome, deployment, invoiceStatus } from "../server/handlers.mjs";
 import { contractCode } from "../server/payments.mjs";
 
-const envPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
+check(
+  deployment.backed && StrKey.isValidContract(deployment.backed) && deployment.backed === process.env.BACKED_V2_ID?.trim(),
+  "Set BACKED_V2_ID to a deployed Backed v2 testnet contract (C...) before running the demo.",
+);
 const server = new rpc.Server(deployment.rpcUrl);
+// Reject a missing or legacy deployment before creating keys, funding accounts or posting orders.
+const spec = contract.Spec.fromWasm(await server.getContractWasmByContractId(deployment.backed));
+spec.getFunc("issue_invoice");
+spec.getFunc("pay_invoice");
 const horizon = new Horizon.Server(deployment.horizonUrl);
 const usdcAsset = new Asset("USDC", deployment.usdcIssuer);
 
@@ -36,14 +41,8 @@ const MAX_XLM = 10_000_000n; // 1 XLM: the live order below asks 0.9 XLM for 0.1
 const PRICE_SCALE = 10n ** 18n;
 const DEAD_ORDER = { usdc: 200_000n, price: 8n * PRICE_SCALE }; // 0.02 USDC at 8 XLM per USDC
 const LIVE_ORDER = { usdc: 1_500_000n, price: 9n * PRICE_SCALE }; // 0.15 USDC at 9 XLM per USDC
+const EXPECTED_XLM = (INVOICE_USDC * LIVE_ORDER.price) / PRICE_SCALE;
 const STANDING_ALLOWANCE = 50_000_000n; // 5 XLM the wallet has already granted AXIS
-const KEY_NAMES = [
-  "DEMO_FEE_PAYER_SECRET",
-  "DEMO_WALLET_OWNER_SECRET",
-  "DEMO_MERCHANT_SECRET",
-  "DEMO_MAKER_SECRET",
-  "DEMO_DEAD_MAKER_SECRET",
-];
 
 const address = (value) => new Address(value).toScVal();
 const i128 = (value) => nativeToScVal(value, { type: "i128" });
@@ -53,31 +52,6 @@ const explorer = (hash) => `https://stellar.expert/explorer/testnet/tx/${hash}`;
 const show = (step, fields) => console.log(JSON.stringify({ step, ...fields }, null, 2));
 function check(condition, message) {
   if (!condition) throw new Error(message);
-}
-
-/** Demo keys live in .env (git ignores it). Existing lines are kept. */
-function loadKeys() {
-  const text = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-  const stored = {};
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-    if (match) stored[match[1]] = match[2];
-  }
-  const added = [];
-  const keys = {};
-  for (const name of KEY_NAMES) {
-    let secret = process.env[name] || stored[name];
-    if (!secret) {
-      secret = Keypair.random().secret();
-      added.push(`${name}=${secret}`);
-    }
-    keys[name] = Keypair.fromSecret(secret);
-  }
-  if (added.length) {
-    const lead = text && !text.endsWith("\n") ? "\n" : "";
-    appendFileSync(envPath, `${lead}# Testnet demo keys\n${added.join("\n")}\n`);
-  }
-  return keys;
 }
 
 /** Testnet Horizon and Friendbot sometimes fail for a moment. Retry anything but a client error. */
@@ -116,15 +90,6 @@ const prepare = (tx) => retryBusyRpc(() => server.prepareTransaction(tx));
 async function friendbot(target) {
   const res = await fetch(`https://friendbot.stellar.org/?addr=${target}`);
   if (!res.ok) throw new Error(`Friendbot could not fund ${target}: ${res.status}`);
-}
-
-async function ensureAccount(keypair) {
-  try {
-    await loadAccount(keypair.publicKey());
-  } catch (error) {
-    if (error?.response?.status !== 404) throw error;
-    await retry(() => friendbot(keypair.publicKey()));
-  }
 }
 
 async function ensureTrustline(keypair) {
@@ -215,6 +180,14 @@ async function recordWalletCall(feePayer, contractId, method, args) {
   return simulate(await transaction(feePayer, operation));
 }
 
+async function expectRefusal(feePayer, args, code) {
+  const sim = await recordWalletCall(feePayer, deployment.backed, "pay_invoice", args);
+  check(
+    rpc.Api.isSimulationError(sim) && contractCode(sim.error) === code,
+    `Expected contract error ${code}, got ${sim.error ?? "a successful simulation"}`,
+  );
+}
+
 /**
  * A call authorized by the smart wallet: simulate to get its auth entry, sign that with the owner
  * key, simulate again so __check_auth is costed, then the fee payer signs and submits.
@@ -297,7 +270,7 @@ async function fundMaker(keypair, need) {
 
 async function postOrder(keypair, order) {
   const client = axisClient(keypair);
-  await retryBusyRpc(() => client.requote(deployment.usdc, deployment.xlm));
+  // Use the existing oracle cache; never refresh shared market records for a demo.
   const { sequence } = await server.getLatestLedger();
   const [, , orderId] = await retryBusyRpc(() => client.sell({
     kind: OrderKind.Limit,
@@ -306,38 +279,40 @@ async function postOrder(keypair, order) {
     selling: deployment.usdc,
     buying: deployment.xlm,
     price: order.price,
-    orders: [],
-    expires: 0,
+    orders: [], // never cross the public book
+    expires: Math.floor(Date.now() / 1000) + 15 * 60, // bound the lifetime even if interrupted
     approve: { asset: deployment.usdc, amount: order.usdc, liveUntil: sequence + 10_000 },
   }));
-  check(orderId, "AXIS did not store the maker order");
+  check(orderId != null, "AXIS did not store the maker order");
   return orderId;
-}
-
-async function cancelOrder(keypair, orderId) {
-  const update = xdr.ScVal.scvMap(
-    [
-      ["amount", i128(0n)],
-      ["expires", nativeToScVal(0n, { type: "u64" })],
-      ["id", nativeToScVal(orderId, { type: "u128" })],
-      ["price", i128(PRICE_SCALE)],
-    ].map(([key, val]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val })),
-  );
-  await invoke(keypair, deployment.axis, "update", [address(keypair.publicKey()), xdr.ScVal.scvVec([update]), xdr.ScVal.scvVec([])]);
 }
 
 console.log("Staged testnet demo: a smart wallet pays a USDC invoice with XLM through AXIS.");
 console.log(`Backed ${deployment.backed}`);
-const keys = loadKeys();
-const feePayer = keys.DEMO_FEE_PAYER_SECRET;
-const owner = keys.DEMO_WALLET_OWNER_SECRET;
-const merchant = keys.DEMO_MERCHANT_SECRET;
-const maker = keys.DEMO_MAKER_SECRET;
-const deadMaker = keys.DEMO_DEAD_MAKER_SECRET;
+const feePayer = Keypair.random();
+const owner = Keypair.random();
+const merchant = Keypair.random();
+const maker = Keypair.random();
+const deadMaker = Keypair.random();
 
-for (const keypair of [feePayer, merchant, maker, deadMaker]) await ensureAccount(keypair);
+for (const keypair of [feePayer, merchant, maker, deadMaker]) await retry(() => friendbot(keypair.publicKey()));
 for (const keypair of [merchant, maker, deadMaker]) await ensureTrustline(keypair);
+
+const invoiceId = `DEMO-${randomBytes(4).toString("hex").toUpperCase()}`;
+const invoiceKey = [address(merchant.publicKey()), nativeToScVal(invoiceId, { type: "string" })];
+const readInvoice = () => retryBusyRpc(() => invoiceStatus({ merchant: merchant.publicKey(), invoice: invoiceId }));
+async function checkOpenInvoice() {
+  const status = await readInvoice();
+  check(status.issued && status.usdc === String(INVOICE_USDC), "The issued invoice amount is missing or incorrect");
+  check(status.paid === false && !status.receipt, "Expected an open invoice without a payment receipt");
+}
+
+const issued = await invoke(merchant, deployment.backed, "issue_invoice", [...invoiceKey, i128(INVOICE_USDC)]);
+await checkOpenInvoice();
+show("issued", { invoiceId, merchant: merchant.publicKey(), usdc: Number(INVOICE_USDC) / 1e7, explorer: explorer(issued.hash) });
+
 const wallet = await deployWallet(feePayer, owner);
+check(StrKey.isValidContract(wallet), "Expected a C... smart wallet");
 await retry(() => friendbot(wallet));
 show("smart-wallet", { wallet, note: "contract account with one ed25519 owner, funded with XLM; no trustline" });
 await fundMaker(maker, LIVE_ORDER.usdc);
@@ -355,15 +330,21 @@ try {
 
   await invokeFromWallet(feePayer, owner, deployment.xlm, "approve", [address(wallet), address(deployment.axis), i128(STANDING_ALLOWANCE), u32(sequence + 100_000)]);
 
-  const invoiceId = `DEMO-${randomBytes(4).toString("hex").toUpperCase()}`;
-  const args = [
+  const paymentArgs = (usdc, maxXlm) => [
     address(wallet),
-    address(merchant.publicKey()),
-    nativeToScVal(invoiceId, { type: "string" }),
-    i128(INVOICE_USDC),
-    i128(MAX_XLM),
+    ...invoiceKey,
+    i128(usdc),
+    i128(maxXlm),
     nativeToScVal([deadId, liveId], { type: "u128" }),
   ];
+  await expectRefusal(feePayer, paymentArgs(INVOICE_USDC - 1n, MAX_XLM), 108);
+  await checkOpenInvoice();
+  show("short-payment", { refused: "One USDC stroop short (108)", simulated: true, invoice: "open" });
+  await expectRefusal(feePayer, paymentArgs(INVOICE_USDC, EXPECTED_XLM - 1n), 709);
+  await checkOpenInvoice();
+  show("low-budget", { refused: "AXIS NotFilled (709)", simulated: true, invoice: "open" });
+
+  const args = paymentArgs(INVOICE_USDC, MAX_XLM);
   const before = {
     allowance: await allowanceEntry(deployment.xlm, wallet, deployment.axis),
     merchantUsdc: await balanceOf(deployment.usdc, merchant.publicKey()),
@@ -380,19 +361,27 @@ try {
   };
 
   check(skipped.includes(String(deadId)), "AXIS did not skip the dead order");
-  check(fills.some((fill) => fill.id === String(liveId)), "AXIS did not fill the live order");
+  check(fills.length === 1 && fills[0].id === String(liveId), "AXIS did not fill only the live demo order");
   check(after.merchantUsdc - before.merchantUsdc === INVOICE_USDC, "The merchant did not receive the exact invoice amount");
-  check(before.walletXlm - after.walletXlm === receipt.xlm_spent, "The wallet paid something other than the XLM spent");
+  check(receipt.payer === wallet && receipt.usdc_amount === INVOICE_USDC, "Unexpected payment payer or amount");
+  check(receipt.max_xlm === MAX_XLM && receipt.xlm_spent === EXPECTED_XLM, "Unexpected XLM budget or spend");
   check(JSON.stringify(after.allowance) === JSON.stringify(before.allowance), "The wallet's standing allowance changed");
-  const status = await retryBusyRpc(() => invoiceStatus({ merchant: merchant.publicKey(), invoice: invoiceId }));
-  check(status.paid && status.receipt.usdc === String(INVOICE_USDC), "The merchant receipt is missing");
+  const status = await readInvoice();
+  check(status.issued && status.usdc === String(INVOICE_USDC) && status.paid, "Expected the issued invoice to be paid");
+  const saved = status.receipt;
+  check(saved?.payer === wallet && saved.usdc === status.usdc, "The stored receipt does not match the smart-wallet payment");
+  check(saved.xlm === String(receipt.xlm_spent) && saved.maxXlm === String(receipt.max_xlm), "Stored XLM amounts differ");
+  const refund = BigInt(saved.maxXlm) - BigInt(saved.xlm);
+  check(refund > 0n && after.walletXlm === before.walletXlm - MAX_XLM + refund, "Wallet balance does not reflect the refund");
 
   show("paid", {
     invoiceId,
     merchant: merchant.publicKey(),
+    payer: saved.payer,
     merchantReceivedUsdc: Number(after.merchantUsdc - before.merchantUsdc) / 1e7,
-    walletSpentXlm: Number(receipt.xlm_spent) / 1e7,
-    maxSignedXlm: Number(MAX_XLM) / 1e7,
+    walletSpentXlm: Number(saved.xlm) / 1e7,
+    maxSignedXlm: Number(saved.maxXlm) / 1e7,
+    refundedXlm: Number(refund) / 1e7,
     skippedByAxis: skipped,
     standingAllowanceBefore: before.allowance,
     standingAllowanceAfter: after.allowance,
@@ -400,10 +389,17 @@ try {
     merchantReceipt: `/receipt?merchant=${merchant.publicKey()}&invoice=${invoiceId}`,
   });
 
-  const again = await recordWalletCall(feePayer, deployment.backed, "pay_invoice", args);
-  check(rpc.Api.isSimulationError(again) && contractCode(again.error) === 104, "A second payment of the same invoice was not refused");
+  await expectRefusal(feePayer, args, 104);
   show("second-payment", { refused: "InvoiceAlreadyPaid (contract error 104)", note: "simulated, so nothing was submitted" });
 } finally {
-  for (const [keypair, orderId] of posted) await cancelOrder(keypair, orderId);
-  if (posted.length) console.log(`Cancelled the demo's ${posted.length} order(s).`);
+  for (const [keypair, orderId] of posted) {
+    try {
+      const client = axisClient(keypair);
+      await retryBusyRpc(() => client.cancel(keypair.publicKey(), [orderId]));
+      console.log(`Cancelled demo order ${orderId}.`);
+    } catch (error) {
+      console.error(`Could not cancel demo order ${orderId}: ${error.message}`);
+      process.exitCode = 1; // still attempt cleanup of the other maker's order
+    }
+  }
 }

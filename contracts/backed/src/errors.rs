@@ -12,4 +12,7 @@ pub enum PayError {
     InvoiceAlreadyPaid = 104,
     MerchantCannotReceive = 105,
     Underfilled = 106,
+    InvoiceNotIssued = 107,
+    InvoiceAmountMismatch = 108,
+    InvoiceAlreadyIssued = 109,
 }

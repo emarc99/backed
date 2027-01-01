@@ -24,44 +24,46 @@
     <main>
       <section class="page-head">
         <p class="kicker">How it works</p>
-        <h1>One signature, <em>exact USDC.</em></h1>
-        <p class="lede">AXIS is an on-chain order book where makers keep their tokens until a fill. Backed buys the invoice amount there and hands it to the merchant in the same transaction.</p>
+        <h1>One invoice, <em>exact USDC.</em></h1>
+        <p class="lede">The merchant sets the USDC amount. The payer sets an XLM limit. Backed uses the AXIS order book to settle the invoice on Stellar testnet.</p>
       </section>
 
       <ol class="journey how">
         <li>
           <span>01</span>
-          <strong>Preview simulates it</strong>
-          <em>An AXIS quote picks the orders. A simulation of the exact payment shows which orders fill and which AXIS skips.</em>
+          <strong>The merchant issues</strong>
+          <em>Sign the invoice ID and USDC amount with a Freighter account (G…). Backed checks the contract before showing a shareable link.</em>
         </li>
         <li>
           <span>02</span>
-          <strong>You sign one transfer</strong>
-          <em>At most your maximum XLM moves into Backed. Your token allowances are not read or changed.</em>
+          <strong>The payer reviews</strong>
+          <em>Check the issued amount, preview which AXIS orders can fill it and sign for at most the XLM limit.</em>
         </li>
         <li>
           <span>03</span>
-          <strong>The merchant is paid</strong>
-          <em>Backed buys the exact USDC with FillOrKill, sends it on, refunds the rest and records the invoice as paid.</em>
+          <strong>The contract settles</strong>
+          <em>In one payment transaction, Backed sends the exact USDC, refunds unused XLM and records a receipt. The same invoice cannot be paid twice.</em>
         </li>
       </ol>
 
       <section class="panel notes">
         <h2>Why a contract</h2>
-        <p>A classic account can already send an exact USDC amount with a path payment, often with more liquidity. Smart wallets, such as passkey wallets, are contract accounts and cannot send classic operations. Backed gives them the same exact-amount payment, and gives every payer an on-chain receipt that blocks paying twice.</p>
-        <p>AXIS itself already skips makers that cannot pay. Backed relies on that and does not re-check orders on its own.</p>
+        <p>A classic Stellar account can use a path payment to send an exact amount. A contract wallet (C…) cannot originate that classic operation. Backed lets it authorize an XLM transfer and pay an issued USDC invoice through AXIS.</p>
+        <p>The contract rejects unissued invoices and changes to the signed amount. Both sides can read the receipt to check the maximum, actual XLM spend and refund.</p>
       </section>
 
       <section class="panel notes">
         <h2>Limits today</h2>
         <ul class="guarantees">
-          <li>Testnet only.</li>
-          <li>AXIS liquidity is small, so large invoices will not fill.</li>
-          <li>This page signs with Freighter. A smart wallet signs its own authorization, as <span class="mono">npm run demo</span> does with a minimal ed25519 account contract. There is no passkey screen yet.</li>
-          <li>Anyone can pay any amount under an invoice ID. The pay link builder makes random IDs, and the merchant receipt flags an underpayment.</li>
-          <li>Spare orders cover one that died before the simulation. If an order is taken after you sign, the payment fails and nothing moves.</li>
+          <li>Stellar testnet only. Freighter merchants need a funded account with a testnet USDC trustline.</li>
+          <li>The smart wallet demo stages a real AXIS order for a 0.1 USDC invoice with a 1 XLM limit. This is not a market price.</li>
+          <li>The disposable wallet uses an Ed25519 owner key held only in this tab. No extension, passkey or recovery. Reloading loses access.</li>
+          <li>Testnet liquidity is limited. AXIS skips makers that cannot pay. If too few orders remain, settlement fails and a network fee may still apply.</li>
         </ul>
-        <div class="actions"><a class="button" href="/pay">Pay an invoice</a></div>
+        <div class="actions">
+          <a class="button" href="/demo">Try smart wallet</a>
+          <a class="button ghost" href="/pay">Pay with Freighter</a>
+        </div>
       </section>
     </main>
 

@@ -5,87 +5,57 @@
   </picture>
 </h1>
 
-Pay an exact USDC invoice with XLM on Stellar testnet. It is for merchants and invoicing tools that price in USDC and have customers holding XLM, including customers on smart wallets.
+A designer invoices in USDC. A client holds XLM in a Stellar contract wallet, which cannot use classic path payments. Backed fills the exact invoice on [AXIS](https://axis.markets), pays the designer and refunds unused XLM in one transaction. **Stellar testnet only.**
 
-A merchant shares a pay link. The payer spends XLM, the [AXIS](https://axis.markets) order book converts it, and the merchant receives exactly the invoiced USDC in one transaction. Each `(merchant, invoice_id)` can be paid once. It works for classic accounts and for smart wallets (contract accounts), which cannot send classic path payments.
+[Try the smart wallet](https://backed-hazel.vercel.app/demo) · [Request payment with Freighter](https://backed-hazel.vercel.app/pay?request)
 
-**Live app:** https://backed-hazel.vercel.app
+## Run locally
 
-To try it without a wallet, open a [pay link for 0.1 USDC](https://backed-hazel.vercel.app/pay?to=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&amount=0.1&invoice=TRY-1) and click **Check the orders**, or read a [paid invoice](https://backed-hazel.vercel.app/receipt?merchant=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&invoice=DEMO-3ABC5341&amount=0.1) from the contract.
+Node 22.12+; Rust for contract tests. From the repo root in PowerShell:
 
-## Proof on testnet
-
-Recorded by `npm run demo` (a staged test, see [Limits](#limits)):
-
-| What happened | Evidence |
-| --- | --- |
-| A smart wallet paid a 0.1 USDC invoice. AXIS skipped a dead order, the merchant got exactly 0.1 USDC, the wallet spent 0.9 of the 1 XLM it signed for | [`dd740d0b…`](https://stellar.expert/explorer/testnet/tx/dd740d0baa3e6d19513b31e39a28ef0d7c1db68618becf720368d3471f00f41d) |
-| The wallet's standing 5 XLM allowance to AXIS kept its amount and expiry (ledger 6590019) | same run |
-| Paying the same invoice again is refused with `InvoiceAlreadyPaid` (104) | simulated by the demo |
-| Backed deployed | [`11df04ae…`](https://stellar.expert/explorer/testnet/tx/11df04aeb698b0433048702ebcf5671a433a85ae95418fb27aa969e09f36ea24) |
-
-Backed: [`CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD`](https://stellar.expert/explorer/testnet/contract/CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD)
-AXIS testnet: `CCS2SLLUZL6NTDK6FJWACLR3ZBO6I6F4C5SUYKF47GHMV576NZS5AXIS`
-
-## How to run
-
-You need Node 22.12 or later. `npm test` also needs a Rust toolchain. Building or deploying the contract needs the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) and `rustup target add wasm32v1-none`.
-
-```bash
-npm install
-npm test          # contract tests against the real AXIS WASM, then server tests
-npm run demo      # testnet, no wallet and no keys needed
-npm start         # http://127.0.0.1:8787
+```powershell
+npm ci
+$env:BACKED_V2_ID="CDGEV4LE46OU5IDP2HBAYWUZY4UZBRRVJJUYLVXCBETKG7MA5645KCZ5"
+npm start
 ```
 
-`npm run demo` funds throwaway accounts with Friendbot, deploys a small smart wallet, buys USDC for two test makers on the classic testnet DEX, posts their AXIS orders, pays an invoice, checks the results on chain, then cancels the orders. It writes its testnet keys to `.env` (ignored by git).
+Open [localhost](http://127.0.0.1:8787/). The hosted app uses the same [v2 testnet instance](https://stellar.expert/explorer/testnet/tx/00e3abc5a5c4bf93dc80c9040bc02500561b56062b31de797ce5b0c4f0d72d2b). No signing secrets or extension required for the demo. `PORT` defaults to 8787. `RPC_URL` optionally overrides server reads on testnet; the browser uses public Stellar testnet RPC directly.
 
-Env vars (see `.env.example`): `DEMO_*_SECRET` are created by the demo; `PORT` changes the local port; `DEPLOYER_SECRET` is used by `npm run deploy`; `RPC_URL` optionally points the server at a private testnet RPC. `npm run build` builds the Next.js app that runs on Vercel.
+## Record a fresh checkout
 
-## How it works
+1. Open [Backed](https://backed-hazel.vercel.app/) → **Try smart wallet** (`/demo`) → **Create wallet & invoice**. Wait for the `C…` payer, the issued 0.1 USDC and the 1 XLM cap. **View issuance** links to the merchant transaction.
+2. Click **Try 0.09 USDC**, then **Cap at 0.1 XLM**. Each is a real RPC simulation, not a broadcast. Show the #108 and #709 refusals and that the invoice stays open.
+3. **Refresh quote** → **Approve up to 1 XLM**. Wait for **Invoice paid**. Show the ledger, wallet spend and refund, then **Try paying again** for the #104 duplicate simulation.
+4. **Open merchant receipt** → click the transaction hash to inspect Stellar Expert. **View transaction ↗** on the ticket goes there directly. **New demo** starts another invoice; don't reload mid-run.
 
-1. **Request** (`/pay?request`): enter your address and amount, copy the pay link. Your account needs a USDC trustline.
-2. **Pay** (open the link): the app quotes on AXIS and lists the orders, then simulates the payment to show which fill and which AXIS skips. You sign that exact order list with Freighter.
-3. **Receipt** (`/receipt?merchant=…&invoice=…`): reads the record from the contract, and flags a payment smaller than the amount in the link.
+One browser run: [merchant issuance](https://stellar.expert/explorer/testnet/tx/089e013657689477426797f1f970e554f0952f4239da2f2f3818c8c2962d3baf) → [contract-wallet payment](https://stellar.expert/explorer/testnet/tx/9141fe8554e5e2a0724a5792cd5b16902432aae9691959ccd94ff78a8c6785e6) → [merchant receipt](https://backed-hazel.vercel.app/receipt?merchant=GDG3XHKMIA3OKO2HVEVYXFO2P32R3E3G32OCY7F3G4VVAIKOMDEGF5JE&invoice=WEB-FC537E766B5C2FD4). Ledger 6557108: 0.1 USDC delivered, 0.9 of 1 XLM spent, 0.1 XLM returned. The UI reads live state, not this example.
 
-## Contract
+### What is staged
 
-`pay_invoice(payer, merchant, invoice_id, usdc_amount, max_xlm, order_ids) -> Receipt`
+- The browser creates a fresh Ed25519 owner, fee account, merchant and maker in memory. Friendbot funds the setup; the maker buys 0.1 test USDC on the classic DEX and posts one real AXIS limit order at 9 XLM/USDC for 15 minutes. This is a controlled example, **not** a market quote. No external recipient, arbitrary amount or server signer is accepted.
+- Only the `C…` wallet pays. The tab checks the exact `pay_invoice` invocation and its one bounded XLM transfer, signs with the owner via Stellar SDK `authorizeEntry`, then simulates with the signature so `__check_auth` runs. A separate `G…` signs the fee envelope. This disposable wallet is not a passkey, personal wallet import or recovery service. Reloading loses its keys. Never use real funds.
+- Approval expires after two minutes or when the order expires, whichever comes first. Refresh re-simulates the order; use **New demo** if it was taken. Friendbot, DEX inventory, AXIS oracle availability and RPC can interrupt setup. If submission is uncertain, **Check confirmation** polls the same hash, never resends. Success requires ledger confirmation, contract receipt and matching balances.
 
-1. The payer authorizes the call and one transfer of `max_xlm` XLM into Backed.
-2. Backed lets AXIS take up to `max_xlm` of its own XLM until the end of that ledger, then buys exactly `usdc_amount` with `FillOrKill`. AXIS skips orders whose maker cannot settle.
-3. Backed sends the USDC to the merchant, refunds the unused XLM, stores the receipt and emits `invoice_paid`.
+## Merchant links and Freighter
 
-The payer's token allowances are never read or written. The contract has no admin and cannot be upgraded.
+On `/pay?request`, **Connect Freighter to issue** with a funded testnet account and USDC trustline. Enter the amount and ID → **Issue invoice** → sign → **Copy** or **Open link**. The app only shares a link after reading back the issued terms. Customers use **Check the orders** → **Connect Freighter to pay** if needed → **Sign and pay**. **Refresh orders** gets a fresh list under the same cap, requiring review again. This flow uses public AXIS liquidity, not the staged maker.
 
-| Error | Meaning |
-| --- | --- |
-| 101 | Amounts must be above zero |
-| 102 | Invoice id must be 1 to 64 bytes |
-| 103 | The merchant cannot be Backed itself |
-| 104 | Invoice already paid |
-| 105 | The merchant cannot receive USDC (no trustline or deauthorized) |
-| 106 | AXIS returned less than the invoice |
-| 709 | From AXIS: cannot fill within `max_xlm` |
+`issue_invoice(merchant, invoice_id, usdc_amount)` requires merchant authorization and fixes the amount once. `invoice_amount` reads it. `pay_invoice(payer, merchant, invoice_id, usdc_amount, max_xlm, order_ids)` requires payer authorization. Backed lends AXIS only its own bounded allowance for the current ledger and uses `FillOrKill`. The payer's allowances remain untouched. `invoice` reads the persistent receipt; refund is `max_xlm - xlm_spent`. Contract errors: 104 paid, 105 cannot receive, 107 unissued, 108 amount mismatch, 109 already issued. AXIS 709 means no exact fill within budget.
 
-`invoice(merchant, invoice_id)` returns the receipt. Receipts are persistent entries: if their TTL runs out they are archived, not deleted, so a paid invoice stays paid.
+## Tests and deployment
 
-## Why a contract
+```powershell
+npm test                  # Soroban + offline Node tests
+npm run demo              # live staged CLI test; uses BACKED_V2_ID, no saved keys
+npm run build             # Next.js production build
+npm run start:next        # http://localhost:3000
+```
 
-AXIS already skips makers that cannot settle, and Backed relies on that instead of re-checking orders. AXIS sends what it buys to the caller. Backed adds: paying a third party the exact amount in the same transaction, a paid-once receipt, and a bounded signature (one XLM transfer) that leaves the payer's allowances alone. A classic account can also pay an exact USDC amount with a path payment, often with more liquidity; contract accounts cannot use classic operations.
+Rust tests use vendored AXIS WASM with a stub oracle and seeded orders. The CLI also stages an insolvent maker, verifies AXIS skipped it, checks the wallet's standing allowance and expiry, then cancels its own orders. [Example CLI payment](https://stellar.expert/explorer/testnet/tx/0b6035c3bb497135ae9c8cf8e20942f910a77eb64f2758739010ecbead6a3f54).
 
-## Tests
+For a **new** testnet instance (e.g. after a reset), install the [Stellar CLI](https://developers.stellar.org/docs/tools/cli), run `rustup target add wasm32v1-none`, then `npm run deploy`. This builds via `stellar contract build`, funds a throwaway deployer, uploads missing WASM and prints `BACKED_V2_ID` and `DEMO_WALLET_WASM`. Export those values before starting. No deployment files or keys are written. For a hosted release, configure those public variables in the Next.js project and deploy this revision separately. Testnet resets/archival may require re-provisioning; RPC transaction links depend on event retention.
 
-`contracts/backed/src/test.rs` runs the AXIS WASM deployed on testnet and mainnet (vendored under `contracts/backed/vendor/`, MIT). The tests cover the exact payout and refund, skipping a dead maker, double payment, an untouched allowance and its expiry, an unfillable or overpriced order, a merchant without a trustline, bad input, and the exact authorization the payer signs.
-
-## Limits
-
-- Testnet only.
-- What is mocked in tests: a tiny oracle that satisfies AXIS's constructor, and maker orders written straight into AXIS storage (listing a market needs a live oracle).
-- The demo is staged: it posts both orders above the market price so bots leave them alone, and zeroes one maker's allowance.
-- The demo's smart wallet is a minimal ed25519 account contract (`contracts/demo-wallet`), not a passkey wallet. The web app signs with Freighter only.
-- Anyone can pay any amount under an invoice id. Use unguessable ids (the link builder does) and check the amount on the receipt.
-- AXIS liquidity is small and moves. If listed orders are taken between signing and inclusion, the payment fails and nothing moves.
+The [legacy contract](https://stellar.expert/explorer/testnet/contract/CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD) cannot be upgraded. `deployments.json` preserves the old ID for `/proof` and `/receipt?...&legacy=1` only. [Historical smart wallet payment](https://stellar.expert/explorer/testnet/tx/dd740d0baa3e6d19513b31e39a28ef0d7c1db68618becf720368d3471f00f41d) did not bind the billed amount. Old links do not migrate automatically: check prior receipts before issuing new IDs. The server refuses new payments when v2 is unset or points to v1.
 
 ## License
 

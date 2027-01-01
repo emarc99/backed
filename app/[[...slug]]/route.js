@@ -4,6 +4,11 @@ export const runtime = "nodejs";
 
 const pages = {
   "": "index.html",
+  demo: "demo.html",
+  "demo.js": "demo.js",
+  "demo.css": "demo.css",
+  "wallet.js": "wallet.js",
+  "stellar-sdk.js": "stellar-sdk.js",
   pay: "take.html",
   take: "take.html",
   "take.html": "take.html",

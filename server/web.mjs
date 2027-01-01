@@ -10,6 +10,10 @@ const types = {
 };
 
 const files = new Set([
+  "demo.html",
+  "demo.js",
+  "wallet.js",
+  "demo.css",
   "index.html",
   "take.html",
   "makers.html",
@@ -25,6 +29,10 @@ const files = new Set([
 ]);
 
 export async function serveWeb(name) {
+  if (name === "stellar-sdk.js") {
+    const sdk = path.join(process.cwd(), "node_modules", "@stellar", "stellar-sdk", "dist", "stellar-sdk.min.js");
+    return new Response(await readFile(sdk), { headers: { "content-type": types[".js"] } });
+  }
   if (!files.has(name)) return null;
   const file = path.join(process.cwd(), "web", name);
   const body = await readFile(file);

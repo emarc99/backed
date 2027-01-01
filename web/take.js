@@ -1,10 +1,24 @@
 const site = window.backedSite;
 const $ = (id) => document.getElementById(id);
-const STATE_LABELS = { idle: "Draft", quoting: "Quoting", "live-quote": "Live quote", "link-ready": "Link ready", "preview-refused": "Cannot pay", filled: "Paid", "request-failed": "Check the form" };
+const STATE_LABELS = {
+  idle: "Draft",
+  checking: "Checking invoice",
+  quoting: "Quoting",
+  "live-quote": "Live quote",
+  "preview-refused": "Cannot pay",
+  issuing: "Preparing invoice",
+  signing: "Waiting for Freighter",
+  submitted: "Submitted",
+  unconfirmed: "Unconfirmed",
+  "link-ready": "Link ready",
+  filled: "Paid",
+  "request-failed": "Request failed",
+};
 let maxEdited = false;
 let quoteTimer = 0;
 let quoteSeq = 0;
 let lastPreview = null;
+let issueHash = null;
 const PREVIEW_CACHE_MS = 30_000;
 
 function previewKey(req) {
@@ -29,7 +43,7 @@ function syncTicket() {
   $("ticket-cost").hidden = request;
   $("ticket-expect").hidden = request;
   $("ticket-note").textContent = request
-    ? "Your customer pays in XLM at the live AXIS rate."
+    ? "Your signature fixes the USDC amount for this invoice ID. Your customer pays in XLM."
     : "Unused XLM is refunded in the same transaction.";
 }
 
@@ -51,10 +65,11 @@ function payRequest() {
 
 async function refreshQuote() {
   const seq = ++quoteSeq;
-  if (mode() === "request") return refreshLink();
-  if (!$("to").value.trim() || !$("invoice").value.trim()) {
-    $("quote-line").textContent = "Enter the merchant address and invoice ID, or open a pay link.";
-    $("ticket-quote").textContent = "—";
+  lastPreview = null;
+  $("quote-line").textContent = "";
+  $("ticket-quote").textContent = "—";
+  if (!$("to").value.trim() || !$("invoice").value.trim() || !$("amount").value.trim()) {
+    $("quote-line").textContent = "Open an issued pay link or enter the merchant, invoice ID and USDC amount.";
     return setState("idle");
   }
   let request;
@@ -63,27 +78,18 @@ async function refreshQuote() {
   } catch (error) {
     return setState("request-failed", error.message);
   }
-  $("quote-line").textContent = "Reading AXIS.";
-  setState("quoting");
+  setState("checking", "Checking the amount against the merchant’s invoice.");
+  const status = await site.readInvoice(request.merchant, request.invoiceId);
+  if (seq !== quoteSeq) return;
+  const problem = site.invoiceProblem(status, request.usdc);
+  if (problem) return setState("preview-refused", problem);
+  if (status.paid) return showPaid(request);
+  if (!status.canReceive) return setState("preview-refused", site.reasonText({ reason: "merchant-cannot-receive" }));
+
+  setState("quoting", "Simulating the payment on AXIS.");
   const body = await site.api("/preview", request).catch(() => ({ reason: "server-error" }));
   if (seq !== quoteSeq) return;
-  if (body.reason === "already-paid") {
-    lastPreview = null;
-    $("quote-line").textContent = "";
-    $("ticket-quote").textContent = "—";
-    setState("filled", "This invoice is already paid.");
-    const link = document.createElement("a");
-    link.href = `/receipt?${new URLSearchParams({ merchant: request.merchant, invoice: request.invoiceId })}`;
-    link.textContent = " See the receipt.";
-    $("detail").append(link);
-    return;
-  }
-  if (!body.ok) {
-    lastPreview = null;
-    $("quote-line").textContent = "";
-    $("ticket-quote").textContent = "—";
-    return setState("preview-refused", site.reasonText(body));
-  }
+  if (!body.ok) return setState("preview-refused", site.reasonText(body));
   $("quote-line").textContent = `About ${site.fromStroops(body.quotedXlm)} XLM on AXIS right now.`;
   $("ticket-quote").textContent = `${site.fromStroops(body.quotedXlm)} XLM`;
   if (!maxEdited) $("max-xlm").value = site.fromStroops(body.maxXlm);
@@ -91,41 +97,128 @@ async function refreshQuote() {
   lastPreview = { key: previewKey(resolvedReq), body, at: Date.now() };
   syncTicket();
   setState("live-quote", "Check the orders to see who would fill this payment.");
+  return body;
 }
 
-async function refreshLink() {
-  const merchant = $("merchant").value.trim();
-  const invoice = $("request-invoice").value.trim();
-  const amount = $("request-amount").value.trim();
+function showPaid({ merchant, invoiceId }) {
+  setState("filled", "This invoice is already paid.");
+  const link = document.createElement("a");
+  link.href = `/receipt?${new URLSearchParams({ merchant, invoice: invoiceId })}`;
+  link.textContent = " See the receipt.";
+  $("detail").append(link);
+}
+
+function resetLink() {
+  issueHash = null;
+  $("pay-link").value = "";
+  $("open-link").removeAttribute("href");
+  $("receipt-link").removeAttribute("href");
   $("link-box").hidden = true;
-  $("quote-line").textContent = "";
-  if (!merchant || !invoice || !amount) return setState("idle", "Enter your address, an amount and an invoice ID.");
-  try {
-    site.toStroops(amount);
-  } catch (error) {
-    return setState("request-failed", error.message);
+  $("new-invoice").hidden = true;
+  $("issue-btn").hidden = mode() !== "request";
+  $("issue-btn").textContent = $("merchant").value ? "Issue invoice" : "Connect Freighter to issue";
+}
+
+async function broadcast(transaction) {
+  const { rpcUrl } = await site.api("/health");
+  if (!rpcUrl) throw new Error(site.reasonText({ reason: "setup-required" }));
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: { transaction } }),
+    });
+    const { result, error } = await response.json();
+    if (error) throw new Error(error.message ?? "Stellar RPC request failed.");
+    if (result.hash && ["PENDING", "DUPLICATE"].includes(result.status)) return result.hash;
+    if (result.status !== "TRY_AGAIN_LATER") break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
   }
-  if (!/^[GC][A-Z2-7]{55}$/.test(merchant)) return setState("request-failed", "That is not a Stellar address.");
-  const seq = quoteSeq;
-  const status = await site.api(`/invoice?${new URLSearchParams({ merchant, invoice })}`).catch(() => null);
-  if (seq !== quoteSeq) return;
-  if (status && !status.ok) return setState("request-failed", site.reasonText(status));
+  throw new Error("Stellar testnet did not accept the issuance transaction. Try again.");
+}
+
+async function waitForIssue(hash) {
+  setState("submitted", "Waiting for the testnet ledger.");
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const result = await site.api("/result", { hash });
+    // Issuance returns no payment receipt, so ok can be false even on success.
+    if (result.status === "SUCCESS") return;
+    if (result.status === "FAILED") {
+      issueHash = null;
+      throw new Error(site.reasonText(result));
+    }
+    if (result.status !== "NOT_FOUND") throw new Error(site.reasonText(result));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("The ledger has not confirmed issuance yet. Check again before signing another invoice.");
+}
+
+async function issueInvoice() {
+  const merchant = $("merchant").value;
+  if (!merchant) {
+    setState("signing", "Connect your testnet account, then review the invoice.");
+    await site.connectWallet();
+    return;
+  }
+  if (!/^G[A-Z2-7]{55}$/.test(merchant)) throw new Error("Connect a Freighter G… account on Stellar testnet.");
+  const invoice = $("request-invoice").value.trim();
+  if (!invoice) throw new Error("Enter an invoice ID.");
+  const usdc = site.toStroops($("request-amount").value);
+  const amount = site.fromStroops(usdc);
+  setState("issuing", "Checking your Freighter account.");
+  if ((await site.restoreWallet()) !== merchant) throw new Error("Reconnect Freighter on testnet and check the receiving account.");
+
+  let existing = false;
+  if (!issueHash) {
+    const prepared = await site.api("/issue", { merchant, invoiceId: invoice, usdc });
+    if (prepared.ok) {
+      setState("signing", `Sign invoice ${invoice} for ${amount} USDC in Freighter.`);
+      const signed = await window.freighterApi.signTransaction(prepared.xdr, {
+        networkPassphrase: prepared.networkPassphrase,
+        address: merchant,
+      });
+      if (signed.error || !signed.signedTxXdr) {
+        throw new Error(signed.error?.message ?? signed.error ?? "Freighter did not sign.");
+      }
+      issueHash = await broadcast(signed.signedTxXdr);
+    } else if (prepared.reason === "already-issued") {
+      existing = true;
+    } else {
+      throw new Error(site.reasonText(prepared));
+    }
+  }
+  if (issueHash) await waitForIssue(issueHash);
+
+  setState("checking", "Reading the issued amount back from the contract.");
+  const status = await site.readInvoice(merchant, invoice);
+  const problem = site.invoiceProblem(status, usdc);
+  if (problem) {
+    if (existing && status.issued && status.usdc !== usdc) throw new Error(site.reasonText({ reason: "already-issued" }));
+    throw new Error(problem);
+  }
+  if (status.paid) return showPaid({ merchant, invoiceId: invoice });
+  if (!status.canReceive) throw new Error(site.reasonText({ reason: "merchant-cannot-receive" }));
   const link = `${location.origin}/pay?${new URLSearchParams({ to: merchant, amount, invoice })}`;
   $("pay-link").value = link;
   $("open-link").href = link;
-  // The amount lets the receipt page flag an underpayment.
   $("receipt-link").href = `/receipt?${new URLSearchParams({ merchant, invoice, amount })}`;
   $("link-box").hidden = false;
-  if (status?.paid) return setState("filled", "This invoice ID is already paid. Use a new one.");
-  if (status?.canReceive === false) return setState("preview-refused", site.reasonText({ reason: "merchant-cannot-receive" }));
-  setState("link-ready", "Send this link to your customer.");
+  $("issue-btn").hidden = true;
+  $("new-invoice").hidden = false;
+  setState("link-ready", existing ? "This invoice was already issued. The amount matches the contract." : "Invoice confirmed on testnet. Send this link to your customer.");
 }
 
 function scheduleQuote() {
   quoteSeq += 1; // a reply still in flight is for the old inputs: drop it
   lastPreview = null;
-  syncTicket();
   clearTimeout(quoteTimer);
+  $("quote-line").textContent = "";
+  $("ticket-quote").textContent = "—";
+  if (!maxEdited) $("max-xlm").value = "";
+  syncTicket();
+  setState("idle");
+  resetLink();
+  if (mode() === "request") return;
   quoteTimer = setTimeout(refreshQuote, 500);
 }
 
@@ -137,11 +230,11 @@ function syncMode() {
   $("page-kicker").textContent = request ? "Merchant · Ask to be paid" : "01 · Set the payment";
   $("page-title").innerHTML = request ? "Request USDC, <em>share one link.</em>" : "Pay an invoice, <em>spend XLM.</em>";
   $("page-lede").textContent = request
-    ? "Your customer pays with XLM. You receive exactly this amount of USDC, and an invoice ID can only be paid once. Your account needs a USDC trustline."
-    : "The merchant receives exactly the USDC on the invoice. You sign for at most the maximum XLM, and the rest comes back in the same transaction.";
+    ? "Sign the invoice ID and USDC amount in Freighter. Once the contract confirms both, share the link. You need a funded Stellar testnet account with a USDC trustline."
+    : "Check the amount the merchant signed. Pay with Freighter on Stellar testnet and get unused XLM back in the same transaction.";
   if (request) {
     if (!$("request-invoice").value) $("request-invoice").value = randomInvoiceId();
-    if (!$("merchant").value) $("merchant").value = site.storedAddress() ?? "";
+    $("merchant").value = site.storedAddress() ?? "";
   }
 }
 
@@ -154,35 +247,65 @@ if (params.has("request")) document.querySelector("input[value=request]").checke
 for (const input of document.querySelectorAll("input[name=mode]")) {
   input.addEventListener("change", () => {
     syncMode();
+    history.replaceState(null, "", mode() === "request" ? "/pay?request" : "/pay");
     scheduleQuote();
   });
 }
-for (const id of ["to", "invoice", "amount", "merchant", "request-amount", "request-invoice"]) {
+for (const id of ["to", "invoice", "amount", "request-amount", "request-invoice"]) {
   $(id).addEventListener("input", () => {
     if (id === "amount") maxEdited = false;
     scheduleQuote();
   });
 }
 $("max-xlm").addEventListener("input", () => {
-  maxEdited = true;
+  maxEdited = Boolean($("max-xlm").value);
   scheduleQuote();
 });
 
+$("new-invoice").addEventListener("click", () => {
+  $("request-invoice").value = randomInvoiceId();
+  scheduleQuote();
+  $("request-amount").focus();
+});
+
 $("copy-link").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($("pay-link").value);
-  $("copy-link").textContent = "Copied";
-  setTimeout(() => ($("copy-link").textContent = "Copy"), 1500);
+  try {
+    await navigator.clipboard.writeText($("pay-link").value);
+    $("copy-link").textContent = "Copied";
+    setTimeout(() => ($("copy-link").textContent = "Copy"), 1500);
+  } catch {
+    $("pay-link").select();
+    $("detail").textContent = "Copy the selected link manually.";
+  }
 });
 
 window.addEventListener("backed-wallet", () => {
-  if (mode() === "request" && !$("merchant").value) $("merchant").value = site.storedAddress() ?? "";
-  if (mode() === "request") scheduleQuote();
+  if (mode() === "request") {
+    if ($("merchant").value === site.storedAddress()) return;
+    $("merchant").value = site.storedAddress() ?? "";
+  }
+  scheduleQuote();
 });
 window.addEventListener("backed-wallet-error", (event) => setState("request-failed", event.detail));
 
 $("pay-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (mode() !== "pay" || $("preview-btn").disabled) return;
+  if (mode() === "request") {
+    if ($("issue-btn").disabled || $("issue-btn").hidden) return;
+    const controls = document.querySelectorAll("#pay-form input, #pay-form button, #connect-btn");
+    for (const control of controls) control.disabled = true;
+    try {
+      await issueInvoice();
+    } catch (error) {
+      setState(issueHash ? "unconfirmed" : "request-failed", error.message);
+    } finally {
+      for (const control of controls) control.disabled = false;
+      if ($("merchant").value) $("issue-btn").textContent = issueHash ? "Check issuance" : "Issue invoice";
+    }
+    return;
+  }
+  if ($("preview-btn").disabled) return;
+  clearTimeout(quoteTimer);
   let request;
   try {
     request = payRequest();
@@ -197,11 +320,9 @@ $("pay-form").addEventListener("submit", async (event) => {
     Date.now() - lastPreview.at < PREVIEW_CACHE_MS
       ? lastPreview.body
       : null;
-  let body = cached;
-  if (!body) {
-    setState("quoting", "Simulating the payment on AXIS.");
-    body = await site.api("/preview", request).catch(() => ({ ok: false, reason: "server-error" }));
-  }
+  const body = cached ?? await refreshQuote();
+  $("preview-btn").disabled = false;
+  if (!body?.ok) return;
   sessionStorage.setItem(
     "backed.preview",
     JSON.stringify({
@@ -217,4 +338,5 @@ $("pay-form").addEventListener("submit", async (event) => {
 
 syncMode();
 syncTicket();
-refreshQuote();
+resetLink();
+if (mode() === "pay") refreshQuote();

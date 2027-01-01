@@ -6,6 +6,7 @@ const nextConfig = {
       "./deployments.json",
       "./server/**/*",
       "./node_modules/@stellar/freighter-api/build/index.min.js",
+      "./node_modules/@stellar/stellar-sdk/dist/stellar-sdk.min.js",
     ],
   },
 };

@@ -1,6 +1,7 @@
 #![no_std]
 //! Backed: pay an exact USDC invoice with XLM, filled on the AXIS order book.
 //!
+//! The merchant signs the invoice id and exact USDC amount once, before payment.
 //! The payer signs one transfer of at most `max_xlm` into this contract. The contract buys exactly
 //! the invoiced USDC on AXIS with `FillOrKill`, sends it to the merchant, and refunds the unused
 //! XLM, all in the same transaction. AXIS skips listed orders whose maker cannot settle. The
@@ -33,6 +34,30 @@ const INSTANCE_TTL: u32 = 90 * DAY;
 #[contract]
 pub struct Backed;
 
+fn validate_invoice(env: &Env, merchant: &Address, invoice_id: &String, usdc_amount: i128) {
+    if usdc_amount <= 0 {
+        panic_with_error!(env, PayError::InvalidAmount);
+    }
+    if invoice_id.is_empty() || invoice_id.len() > MAX_INVOICE_ID {
+        panic_with_error!(env, PayError::InvalidInvoiceId);
+    }
+    if merchant == &env.current_contract_address() {
+        panic_with_error!(env, PayError::InvalidMerchant);
+    }
+}
+
+// Persistent entries are archived, never dropped. Keep both terms and receipts cheap to read.
+fn extend_invoice_ttl(env: &Env, keys: &[&DataKey]) {
+    let max_ttl = env.storage().max_ttl();
+    let storage = env.storage().persistent();
+    for key in keys {
+        storage.extend_ttl(*key, max_ttl.saturating_sub(DAY), max_ttl);
+    }
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL);
+}
+
 #[contractimpl]
 impl Backed {
     pub fn __constructor(env: Env, axis: Address, xlm: Address, usdc: Address) {
@@ -42,11 +67,30 @@ impl Backed {
         storage.set(&DataKey::Usdc, &usdc);
     }
 
+    /// Set the exact USDC due once for this merchant and invoice id.
+    pub fn issue_invoice(env: Env, merchant: Address, invoice_id: String, usdc_amount: i128) {
+        merchant.require_auth();
+        validate_invoice(&env, &merchant, &invoice_id, usdc_amount);
+        let issued = DataKey::Issued(merchant.clone(), invoice_id.clone());
+        let storage = env.storage().persistent();
+        if storage.has(&issued) || storage.has(&DataKey::Paid(merchant, invoice_id)) {
+            panic_with_error!(&env, PayError::InvoiceAlreadyIssued);
+        }
+        storage.set(&issued, &usdc_amount);
+        extend_invoice_ttl(&env, &[&issued]);
+    }
+
+    /// The merchant's original USDC amount, whether paid or unpaid.
+    pub fn invoice_amount(env: Env, merchant: Address, invoice_id: String) -> Option<i128> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Issued(merchant, invoice_id))
+    }
+
     /// Pay exactly `usdc_amount` USDC to `merchant` for `invoice_id`, spending at most `max_xlm`.
     ///
-    /// `order_ids` are AXIS orders selling USDC for XLM, usually from an AXIS quote. Fails without
-    /// moving anything if this invoice was already paid, the merchant cannot receive USDC, or AXIS
-    /// cannot fill the exact amount within `max_xlm`.
+    /// `order_ids` are AXIS orders selling USDC for XLM, usually from an AXIS quote. Only an
+    /// outstanding invoice issued for this exact amount can be paid.
     pub fn pay_invoice(
         env: Env,
         payer: Address,
@@ -57,21 +101,24 @@ impl Backed {
         order_ids: Vec<u128>,
     ) -> Receipt {
         payer.require_auth();
-        if usdc_amount <= 0 || max_xlm <= 0 {
+        if max_xlm <= 0 {
             panic_with_error!(&env, PayError::InvalidAmount);
         }
-        if invoice_id.is_empty() || invoice_id.len() > MAX_INVOICE_ID {
-            panic_with_error!(&env, PayError::InvalidInvoiceId);
-        }
-        let this = env.current_contract_address();
-        if merchant == this {
-            panic_with_error!(&env, PayError::InvalidMerchant);
-        }
-        let key = DataKey::Paid(merchant.clone(), invoice_id.clone());
-        if env.storage().persistent().has(&key) {
+        validate_invoice(&env, &merchant, &invoice_id, usdc_amount);
+        let storage = env.storage().persistent();
+        let paid = DataKey::Paid(merchant.clone(), invoice_id.clone());
+        if storage.has(&paid) {
             panic_with_error!(&env, PayError::InvoiceAlreadyPaid);
         }
+        let issued = DataKey::Issued(merchant.clone(), invoice_id.clone());
+        let amount: i128 = storage
+            .get(&issued)
+            .unwrap_or_else(|| panic_with_error!(&env, PayError::InvoiceNotIssued));
+        if usdc_amount != amount {
+            panic_with_error!(&env, PayError::InvoiceAmountMismatch);
+        }
 
+        let this = env.current_contract_address();
         let axis = Self::axis(env.clone());
         let xlm = Self::xlm(env.clone());
         let usdc = Self::usdc(env.clone());
@@ -122,20 +169,13 @@ impl Backed {
         let receipt = Receipt {
             payer: payer.clone(),
             usdc_amount,
+            max_xlm,
             xlm_spent,
             ledger: env.ledger().sequence(),
             paid_at: env.ledger().timestamp(),
         };
-        env.storage().persistent().set(&key, &receipt);
-        // Persistent entries are archived, never dropped, so a paid invoice stays paid even if its
-        // TTL runs out. Extending it keeps the receipt cheap to read.
-        let max_ttl = env.storage().max_ttl();
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, max_ttl - DAY, max_ttl);
-        env.storage()
-            .instance()
-            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL);
+        storage.set(&paid, &receipt);
+        extend_invoice_ttl(&env, &[&issued, &paid]);
 
         InvoicePaid {
             merchant,

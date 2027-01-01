@@ -25,7 +25,8 @@
       <section class="page-head">
         <p class="kicker" id="page-kicker">01 · Set the payment</p>
         <h1 id="page-title">Pay an invoice, <em>spend XLM.</em></h1>
-        <p class="lede" id="page-lede">The merchant receives exactly the USDC on the invoice. You sign for at most the maximum XLM, and the rest comes back in the same transaction.</p>
+        <p class="lede" id="page-lede">Check the amount the merchant signed. Pay with Freighter on Stellar testnet and get unused XLM back in the same transaction.</p>
+        <p class="detail">No extension? <a href="/demo">Try smart wallet</a> with a staged 0.1 USDC testnet invoice.</p>
       </section>
 
       <section class="stage compact">
@@ -55,7 +56,7 @@
               <label>
                 Amount due
                 <span class="field">
-                  <input id="amount" inputmode="decimal" autocomplete="off" value="0.1" />
+                  <input id="amount" inputmode="decimal" autocomplete="off" placeholder="0.1" />
                   <span>USDC</span>
                 </span>
               </label>
@@ -71,9 +72,9 @@
 
           <div id="request-fields" hidden>
             <label>
-              Your address (receives the USDC)
+              Your Freighter account (receives USDC)
               <span class="field wide">
-                <input id="merchant" autocomplete="off" spellcheck="false" placeholder="G… or C…" />
+                <input id="merchant" readonly placeholder="Connect a testnet G… account" />
               </span>
             </label>
             <div class="fields">
@@ -96,18 +97,20 @@
               <div class="link-row">
                 <input id="pay-link" readonly />
                 <button type="button" id="copy-link">Copy</button>
-                <a class="button ghost" id="open-link" href="/pay">Open link</a>
+                <a class="button ghost" id="open-link">Open link</a>
               </div>
-              <a id="receipt-link" href="/receipt">Open the merchant receipt</a>
+              <a id="receipt-link">Open the merchant receipt</a>
             </div>
           </div>
 
           <p class="quote-line" id="quote-line"></p>
           <div class="actions">
             <button type="submit" id="preview-btn">Check the orders</button>
+            <button type="submit" id="issue-btn" hidden>Issue invoice</button>
+            <button type="button" id="new-invoice" class="ghost" hidden>New invoice</button>
           </div>
           <p id="status" class="status" data-state="idle" role="status"></p>
-          <p id="detail" class="detail"></p>
+          <p id="detail" class="detail" aria-live="polite"></p>
         </form>
 
         <aside class="ticket" id="ticket" data-state="idle">
@@ -115,7 +118,7 @@
             <p class="ticket-kicker">Payment ticket</p>
             <p class="ticket-state" id="ticket-state">Draft</p>
           </div>
-          <p class="ticket-sell"><span id="ticket-amount" class="mono">0.1</span> <small>USDC</small></p>
+          <p class="ticket-sell"><span id="ticket-amount" class="mono">—</span> <small>USDC</small></p>
           <p class="ticket-arrow" id="ticket-arrow">costs at most</p>
           <p class="ticket-min" id="ticket-cost"><span id="ticket-max" class="mono">—</span> <small>XLM</small></p>
           <div class="ticket-expect" id="ticket-expect">

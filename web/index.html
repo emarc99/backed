@@ -24,28 +24,30 @@
     <main>
       <section class="stage">
         <div class="hero">
-          <p class="kicker">USDC invoices on AXIS</p>
+          <p class="kicker">Stellar testnet · Freelancer example</p>
           <h1>Pay a USDC invoice <em>with XLM.</em></h1>
-          <p class="lede">A merchant shares a link. The payer spends XLM, the AXIS order book converts it, and the merchant receives exactly the invoiced USDC in one transaction. Smart wallets can pay too.</p>
+          <p class="lede">A freelance designer bills in USDC for a logo. The client holds XLM in a Stellar contract wallet. Backed buys the exact USDC on AXIS and pays the designer in one transaction.</p>
           <div class="cta">
-            <a class="button" href="/pay">Pay an invoice</a>
-            <a class="button ghost" href="/pay?request">Request a payment</a>
+            <a class="button" href="/demo">Try smart wallet</a>
+            <a class="button ghost" href="/pay">Pay with Freighter</a>
+            <a class="button ghost" href="/pay?request">Request payment</a>
           </div>
+          <p class="detail demo-note">No extension or passkey. The demo creates a fresh contract wallet (C…) with a disposable Ed25519 owner key that stays in this browser tab.</p>
         </div>
 
         <aside class="ticket" data-state="idle">
           <div class="ticket-top">
-            <p class="ticket-kicker">Payment ticket</p>
-            <p class="ticket-state">Example</p>
+            <p class="ticket-kicker">Smart wallet demo</p>
+            <p class="ticket-state">Testnet</p>
           </div>
           <p class="ticket-sell"><span class="mono">0.1</span> <small>USDC</small></p>
           <p class="ticket-arrow">costs at most</p>
           <p class="ticket-min"><span class="mono">1</span> <small>XLM</small></p>
           <div class="ticket-expect">
-            <p>Merchant receives</p>
+            <p>Designer receives</p>
             <p class="mono">0.1 USDC</p>
           </div>
-          <p class="ticket-note">The recorded demo spent 0.9 XLM and refunded the other 0.1.</p>
+          <p class="ticket-note">The demo stages a real order on the AXIS testnet order book. Unused XLM goes back to the wallet.</p>
         </aside>
       </section>
 
@@ -54,40 +56,38 @@
           <a href="/pay?request">
             <span>01</span>
             <strong>Request</strong>
-            <em>The merchant enters an amount and shares the pay link.</em>
+            <em>Sign the invoice ID and USDC amount in Freighter, then share the confirmed link.</em>
           </a>
         </li>
         <li>
           <a href="/pay">
             <span>02</span>
             <strong>Pay</strong>
-            <em>See which AXIS orders fill the invoice, then sign one XLM transfer.</em>
+            <em>Review the AXIS orders and set the most XLM you’ll spend.</em>
           </a>
         </li>
         <li>
           <a href="/receipt">
             <span>03</span>
             <strong>Receipt</strong>
-            <em>Both sides read the same record from the contract.</em>
+            <em>Both sides can check the USDC received, XLM spent and refund on the contract.</em>
           </a>
         </li>
       </ol>
 
       <section class="panel measure" aria-label="What the contract guarantees">
         <p class="result-kicker">What the contract guarantees</p>
-        <h2>The exact amount arrives once, or nothing moves</h2>
+        <h2>One invoice, one exact payment</h2>
         <ul class="guarantees">
-          <li>The merchant receives exactly the invoiced USDC, or the whole transaction fails.</li>
-          <li>A paid invoice ID cannot be paid again.</li>
-          <li>The payer signs one XLM transfer with a maximum. Unused XLM comes back, and existing token allowances are never touched.</li>
-          <li>AXIS skips listed orders whose maker cannot pay.</li>
+          <li>The contract rejects unissued invoices, changed amounts and repeat payments.</li>
+          <li>If AXIS cannot fill the invoice within the XLM limit, the payment fails. Network fees can still apply.</li>
         </ul>
-        <p class="measure-foot"><a href="/proof">See the recorded testnet payment from a smart wallet</a></p>
+        <p class="measure-foot"><a href="/proof">See a historical smart wallet payment on testnet</a></p>
       </section>
 
       <section class="contracts" aria-label="Contracts">
         <article>
-          <p class="contract-role">Payments</p>
+          <p class="contract-role">Historical proof · legacy contract</p>
           <h2>Backed</h2>
           <a class="mono" id="backed-id" href="https://stellar.expert/explorer/testnet/contract/CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD">CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD</a>
         </article>

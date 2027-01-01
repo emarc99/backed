@@ -9,7 +9,7 @@ const STATE_LABELS = {
   "request-failed": "Request failed",
 };
 const STATUS_TEXT = { fills: "Fills", skipped: "Skipped: maker cannot pay", spare: "Spare, not used" };
-const PREPARED_TTL_MS = 4 * 60 * 1000;
+const PREPARED_TTL_MS = 60_000;
 
 function setState(state, detail) {
   $("status").dataset.state = state;
@@ -49,7 +49,10 @@ if (!stored) {
   const payment = JSON.parse(stored);
   const body = payment.body;
   const signBtn = $("sign-btn");
+  const refreshBtn = $("refresh-orders");
   let prepared = null;
+  let preparing = 0;
+  let submitting = false;
 
   $("makers-stage").hidden = false;
   $("ticket-amount").textContent = site.fromStroops(payment.usdc);
@@ -77,10 +80,36 @@ if (!stored) {
     if (xlm) $("ticket-spend").textContent = `${site.fromStroops(xlm)} XLM`;
   }
 
+  // A new order list always needs fresh review. Do not raise the displayed cap.
+  refreshBtn.addEventListener("click", async () => {
+    if (submitting) return;
+    ++preparing;
+    prepared = null;
+    refreshBtn.disabled = signBtn.disabled = true;
+    setState("quoting", "Checking fresh orders within the same maximum XLM.");
+    const fresh = await site.api("/preview", {
+      merchant: payment.merchant,
+      invoiceId: payment.invoiceId,
+      usdc: payment.usdc,
+      maxXlm: payment.maxXlm,
+      payer: site.storedAddress() || undefined,
+    }).catch(() => ({ ok: false, reason: "server-error" }));
+    if (!fresh.ok) {
+      refreshBtn.disabled = false;
+      renderOrders(fresh.orders ?? []);
+      $("ticket-spend").textContent = "—";
+      return refuse(fresh);
+    }
+    sessionStorage.setItem("backed.preview", JSON.stringify({ ...payment, body: fresh }));
+    location.reload();
+  });
+
   /** Simulate as the connected wallet, on exactly these orders, and keep the transaction to sign. */
   async function prepare() {
     const payer = site.storedAddress();
-    if (!payer) return null;
+    if (!payer || submitting || refreshBtn.disabled) return null;
+    const request = ++preparing;
+    prepared = null;
     signBtn.textContent = "Sign and pay";
     signBtn.disabled = true;
     setState("quoting", "Simulating the payment from your account.");
@@ -94,11 +123,12 @@ if (!stored) {
         orderIds: body.orderIds,
       })
       .catch(() => ({ ok: false, reason: "server-error" }));
+    if (request !== preparing || payer !== site.storedAddress()) return null;
     if (!result.ok) {
       refuse(result);
       return null;
     }
-    prepared = { ...result, at: Date.now() };
+    prepared = { ...result, payer, at: Date.now() };
     renderOrders(
       body.orderIds.map((id) => {
         const fill = result.fills.find((item) => item.id === id);
@@ -127,15 +157,16 @@ if (!stored) {
       setState("preview-ready", "Simulated from a test account. Connect Freighter to pay, or see How it works for contract wallets.");
     }
     window.addEventListener("backed-wallet", () => {
-      if (!prepared && site.storedAddress()) prepare();
+      if (prepared?.payer !== site.storedAddress() && site.storedAddress()) prepare();
     });
   }
   window.addEventListener("backed-wallet-error", (event) => setState("request-failed", event.detail));
 
   async function rpc(method, params) {
-    const health = await site.api("/health");
-    const res = await fetch(health.rpcUrl, {
+    // Ledger polling must not depend on the AXIS quote API staying online.
+    const res = await fetch("https://soroban-testnet.stellar.org", {
       method: "POST",
+      signal: AbortSignal.timeout(15000),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
@@ -144,19 +175,9 @@ if (!stored) {
     return reply.result;
   }
 
-  /** Resends while the node asks for it, so a busy network does not silently drop the payment. */
-  async function send(transaction) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const sent = await rpc("sendTransaction", { transaction });
-      if (sent.status === "PENDING" || sent.status === "DUPLICATE") return sent;
-      if (sent.status !== "TRY_AGAIN_LATER") break;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-    throw new Error("The network did not accept the transaction. Nothing moved; try again.");
-  }
-
   async function waitFor(hash) {
-    for (let i = 0; i < 60; i++) {
+    const until = Date.now() + 65000;
+    while (Date.now() < until) {
       const result = await rpc("getTransaction", { hash });
       if (result.status !== "NOT_FOUND") return result.status;
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -174,12 +195,13 @@ if (!stored) {
       }
       return;
     }
-    if (!prepared || Date.now() - prepared.at > PREPARED_TTL_MS) {
+    if (!prepared || prepared.payer !== site.storedAddress() || Date.now() - prepared.at > PREPARED_TTL_MS) {
       if (await prepare()) $("detail").textContent = "Refreshed. Check the orders, then sign.";
       return;
     }
     const payer = site.storedAddress();
-    signBtn.disabled = true;
+    refreshBtn.disabled = signBtn.disabled = submitting = true;
+    let attempted = false;
     setState("waiting-freighter", "Sign the payment in Freighter.");
     try {
       const signed = await window.freighterApi.signTransaction(prepared.xdr, {
@@ -188,13 +210,18 @@ if (!stored) {
       });
       if (signed.error || !signed.signedTxXdr) {
         setState("request-failed", String(signed.error?.message ?? signed.error ?? "Freighter did not sign."));
-        signBtn.disabled = false;
         return;
       }
-      const sent = await send(signed.signedTxXdr);
+      attempted = true;
+      const sent = await rpc("sendTransaction", { transaction: signed.signedTxXdr });
+      if (!["PENDING", "DUPLICATE"].includes(sent.status)) {
+        attempted = false;
+        prepared = null;
+        throw new Error("The network declined the transaction. Refresh orders and review again.");
+      }
       setState("submitted", "Waiting for the ledger.");
-      const status = await waitFor(sent.hash);
-      const outcome = status === "NOT_FOUND" ? null : await site.api("/result", { hash: sent.hash });
+      const status = await waitFor(sent.hash).catch(() => "NOT_FOUND");
+      const outcome = status === "NOT_FOUND" ? null : await site.api("/result", { hash: sent.hash }).catch(() => null);
       sessionStorage.setItem(
         "backed.receipt",
         JSON.stringify({
@@ -210,8 +237,14 @@ if (!stored) {
       sessionStorage.removeItem("backed.preview");
       location.href = "/receipt";
     } catch (error) {
+      if (attempted) {
+        sessionStorage.removeItem("backed.preview");
+        location.href = `/receipt?${new URLSearchParams({ merchant: payment.merchant, invoice: payment.invoiceId })}`;
+        return;
+      }
       setState("request-failed", error.message);
-      signBtn.disabled = false;
+    } finally {
+      if (!attempted) refreshBtn.disabled = signBtn.disabled = submitting = false;
     }
   });
 }

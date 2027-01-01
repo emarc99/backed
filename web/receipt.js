@@ -33,102 +33,113 @@ function show({ kind, kicker, title, body, rows, hash, merchantLink }) {
   if (merchantLink) $("merchant-link").href = merchantLink;
 }
 
-async function merchantReceipt(merchant, invoice, billed, attempt = 0) {
-  const query = new URLSearchParams({ merchant, invoice });
-  const status = await site.api(`/invoice?${query}`).catch(() => ({ ok: false, reason: "server-error" }));
+function xlmValue(stroops) {
+  return `${site.fromStroops(stroops)} XLM (${stroops} stroops)`;
+}
+
+async function readReceipt(request, attempt = 0) {
+  const { merchant, invoice, expectedUsdc, legacy, payment } = request;
   const rows = [
     ["Merchant", merchant],
     ["Invoice", invoice],
   ];
-  if (!status.ok) {
-    show({ kind: "refused", kicker: "Error", title: "Could not read this invoice", body: site.reasonText(status), rows });
-    return;
-  }
-  if (!status.paid) {
-    const note = status.canReceive === false ? `${site.reasonText({ reason: "merchant-cannot-receive" })} ` : "";
-    show({ kind: "pending", kicker: "Waiting", title: "Not paid yet", body: `${note}This page checks the contract every few seconds.`, rows });
-    if (attempt < POLL_LIMIT) setTimeout(() => merchantReceipt(merchant, invoice, billed, attempt + 1), POLL_MS);
-    return;
-  }
-  const { receipt, hash } = status;
-  const usdc = site.fromStroops(receipt.usdc);
-  let short = false;
-  try {
-    short = Boolean(billed) && BigInt(receipt.usdc) < BigInt(site.toStroops(billed));
-  } catch {
-    short = false;
-  }
-  show({
-    kind: short ? "refused" : "filled",
-    kicker: short ? "Underpaid" : "Paid",
-    title: short ? `Only ${usdc} of ${billed} USDC received` : `${usdc} USDC received`,
-    body: short
-      ? "This invoice ID was paid with less than you billed. Send your customer a new link with a new ID."
-      : "Recorded by the Backed contract. This invoice ID cannot be paid again.",
-    rows: [
-      ...rows,
-      ["Amount", `${usdc} USDC`],
-      ["Payer", receipt.payer],
-      ["Payer spent", `${site.fromStroops(receipt.xlm)} XLM`],
-      ["Paid at", `${new Date(receipt.paidAt * 1000).toISOString().replace("T", " ").slice(0, 19)} UTC`],
-      ["Ledger", String(receipt.ledger)],
-    ],
-    hash,
-  });
-}
-
-function payerReceipt(stored) {
-  const { status, hash, merchant, invoiceId, usdc, payer, outcome } = stored;
-  const amount = site.fromStroops(usdc);
-  const rows = [
-    ["Merchant", merchant],
-    ["Invoice", invoiceId],
-    ["Amount", `${amount} USDC`],
-    ["Payer", payer],
-  ];
-  const merchantLink = `/receipt?${new URLSearchParams({ merchant, invoice: invoiceId, amount })}`;
-  if (outcome?.ok) {
-    const skipped = outcome.skipped.length ? ` AXIS skipped ${outcome.skipped.length} order(s) that could not pay.` : "";
+  const merchantLink = payment ? `/receipt?${new URLSearchParams({ merchant, invoice })}` : null;
+  const base = { rows, hash: payment?.hash, merchantLink };
+  if (payment?.status === "FAILED") {
     show({
-      kind: "filled",
-      kicker: "Paid",
-      title: "Invoice paid",
-      body: `The merchant received ${amount} USDC. You spent ${site.fromStroops(outcome.xlm)} XLM.${skipped}`,
-      rows,
-      hash,
-      merchantLink,
-    });
-  } else if (status === "FAILED") {
-    show({
+      ...base,
       kind: "refused",
       kicker: "Failed",
       title: "Payment did not go through",
-      body: `${site.reasonText(outcome)} Nothing moved; only the network fee was charged.`,
-      rows,
-      hash,
-      merchantLink,
+      body: `${site.reasonText(payment.outcome)} Only the network fee was charged.`,
     });
-  } else {
-    show({
-      kind: "unconfirmed",
-      kicker: "Unconfirmed",
-      title: "Not confirmed yet",
-      body: "Check the merchant receipt before paying again.",
-      rows,
-      hash,
-      merchantLink,
-    });
+    return;
   }
+  if (!attempt) {
+    show({ ...base, kind: "pending", kicker: "Checking", title: "Reading the invoice", body: "Checking the contract on Stellar testnet." });
+  }
+
+  const status = await site.readInvoice(merchant, invoice, legacy);
+  const problem = legacy ? (!status.ok && site.reasonText(status)) : site.invoiceProblem(status, expectedUsdc);
+  if (problem) {
+    show({ ...base, kind: payment ? "unconfirmed" : "refused", kicker: "Not verified", title: "Could not verify this invoice", body: problem });
+    return;
+  }
+  if (!status.paid) {
+    if (legacy) {
+      show({ ...base, kind: "unconfirmed", kicker: "Historical", title: "No legacy receipt found", body: "The old contract did not return a payment for this invoice ID." });
+      return;
+    }
+    rows.push(["Issued", `${site.fromStroops(status.usdc)} USDC`]);
+    const note = status.canReceive === false ? `${site.reasonText({ reason: "merchant-cannot-receive" })} ` : "";
+    const retry = attempt < POLL_LIMIT;
+    show({
+      ...base,
+      kind: "pending",
+      kicker: "Waiting",
+      title: payment ? "Payment not confirmed yet" : "Not paid yet",
+      body: `${note}${payment ? "Do not pay again. " : ""}${retry ? "This page checks the contract every few seconds." : "Refresh to check again."}`,
+    });
+    if (retry) setTimeout(() => readReceipt(request, attempt + 1), POLL_MS);
+    return;
+  }
+
+  const { receipt, hash } = status;
+  if (!receipt?.payer || !/^\d+$/.test(receipt.usdc) || !/^\d+$/.test(receipt.xlm) ||
+      (!legacy && (!/^\d+$/.test(receipt.maxXlm) || BigInt(receipt.maxXlm) < BigInt(receipt.xlm)))) {
+    show({ ...base, kind: "unconfirmed", kicker: "Not verified", title: "Incomplete receipt", body: "Could not verify the contract’s payment details. Check again before paying." });
+    return;
+  }
+  if (payment) {
+    // The RPC only keeps invoice events (and therefore the hash) for a limited time.
+    const sameTransaction = hash ? hash === payment.hash : payment.status === "SUCCESS" && payment.outcome?.ok;
+    if (!sameTransaction || receipt.payer !== payment.payer) {
+      show({ ...base, kind: "unconfirmed", kicker: "Not verified", title: "Payment could not be matched", body: "The contract record could not be matched to your transaction. Check the merchant receipt before paying again." });
+      return;
+    }
+  }
+
+  const amount = site.fromStroops(receipt.usdc);
+  rows.push(["Amount", `${amount} USDC`], ["Payer", receipt.payer]);
+  if (legacy) {
+    rows.push(["Payer spent", `${site.fromStroops(receipt.xlm)} XLM`]);
+  } else {
+    const refund = BigInt(receipt.maxXlm) - BigInt(receipt.xlm);
+    rows.push(["Maximum XLM", xlmValue(receipt.maxXlm)], ["XLM spent", xlmValue(receipt.xlm)], ["XLM refunded", xlmValue(refund)]);
+  }
+  if (receipt.paidAt) rows.push(["Paid at", `${new Date(receipt.paidAt * 1000).toISOString().replace("T", " ").slice(0, 19)} UTC`]);
+  if (receipt.ledger) rows.push(["Ledger", String(receipt.ledger)]);
+  const differs = legacy && expectedUsdc !== undefined && expectedUsdc !== receipt.usdc;
+  const skipped = payment?.outcome?.skipped?.length;
+  show({
+    ...base,
+    kind: differs ? "refused" : "filled",
+    kicker: legacy ? "Historical · unbound" : "Paid",
+    title: payment ? "Invoice paid" : `${amount} USDC received`,
+    body: legacy
+      ? (differs ? "This amount differs from the link. The old contract did not bind an amount to the invoice ID." : "This record shows what was paid, not what was originally billed.")
+      : `The contract confirms the full ${amount} USDC. This invoice cannot be paid again.${skipped ? ` AXIS skipped ${skipped} order(s).` : ""}`,
+    hash: hash ?? payment?.hash,
+  });
 }
 
 const params = new URLSearchParams(location.search);
-const stored = sessionStorage.getItem("backed.receipt");
-if (params.get("merchant") && params.get("invoice")) {
+if (params.has("merchant") || params.has("invoice") || params.has("legacy")) {
+  const legacy = params.get("legacy") === "1";
+  if (legacy) $("receipt-lede").textContent = "Historical, unbound receipt. The original testnet contract recorded a payment without a merchant-signed invoice amount.";
   $("next-link").href = "/pay?request";
   $("next-link").textContent = "Request another";
-  merchantReceipt(params.get("merchant"), params.get("invoice"), params.get("amount"));
-} else if (stored) {
-  payerReceipt(JSON.parse(stored));
+  try {
+    const expectedUsdc = params.has("amount") ? site.toStroops(params.get("amount")) : undefined;
+    readReceipt({ merchant: params.get("merchant") ?? "", invoice: params.get("invoice") ?? "", expectedUsdc, legacy });
+  } catch (error) {
+    show({ kind: "refused", kicker: "Invalid link", title: "Check the receipt amount", body: error.message, rows: [] });
+  }
 } else {
-  $("receipt-empty").hidden = false;
+  const payment = JSON.parse(sessionStorage.getItem("backed.receipt"));
+  if (payment) {
+    readReceipt({ merchant: payment.merchant, invoice: payment.invoiceId, expectedUsdc: payment.usdc, payment });
+  } else {
+    $("receipt-empty").hidden = false;
+  }
 }

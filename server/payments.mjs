@@ -52,7 +52,9 @@ export function parseOrderIds(value) {
     if (typeof id !== "string" || !/^\d{1,39}$/.test(id)) {
       throw new InputError("invalid-orders", "Each order id must be a decimal string.");
     }
-    return BigInt(id);
+    const parsed = BigInt(id);
+    if (parsed > (1n << 128n) - 1n) throw new InputError("invalid-orders", "Order id is outside the AXIS range.");
+    return parsed;
   });
 }
 
@@ -74,6 +76,9 @@ const PAY_ERRORS = {
   104: "already-paid",
   105: "merchant-cannot-receive",
   106: "underfilled",
+  107: "not-issued",
+  108: "amount-mismatch",
+  109: "already-issued",
 };
 
 /** Names a contract error code from Backed (1xx), AXIS (7xx) or a Stellar asset contract (1-13). */
@@ -99,6 +104,7 @@ export function errorResponse(error) {
   if (error instanceof SyntaxError) {
     return { status: 400, body: { ok: false, reason: "invalid-json", detail: "The request body is not valid JSON." } };
   }
-  console.error(error);
+  // Upstream client errors may include private RPC URLs and request headers.
+  console.error("Backed request failed", error?.name ?? "Error");
   return { status: 500, body: { ok: false, reason: "server-error", detail: "The server could not finish this request." } };
 }

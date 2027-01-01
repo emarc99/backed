@@ -34,10 +34,23 @@ const SPARE_ORDERS = 2;
 // A bid, not the price paid. The 100-stroop minimum can be left out of busy testnet ledgers.
 const MAX_INCLUSION_FEE = "10000";
 const root = path.dirname(fileURLToPath(import.meta.url));
-export const deployment = JSON.parse(await readFile(path.join(root, "..", "deployments.json"), "utf8"));
+const legacy = JSON.parse(await readFile(path.join(root, "..", "deployments.json"), "utf8"));
+// The original immutable contract has no issue_invoice. Never route a new payment to it.
+const v2 = process.env.BACKED_V2_ID?.trim();
+export const deployment = {
+  ...legacy,
+  backed: v2 !== legacy.backed && StrKey.isValidContract(v2 ?? "") ? v2 : null,
+  demoWalletWasm: process.env.DEMO_WALLET_WASM?.trim() || legacy.demoWalletWasm,
+};
+function requireV2() {
+  if (!deployment.backed) {
+    throw new InputError("setup-required", "Set BACKED_V2_ID to a new testnet deployment with merchant-issued invoices.");
+  }
+  return deployment.backed;
+}
 const serverRpcUrl = process.env.RPC_URL?.trim() || deployment.rpcUrl;
 const api = new AxisApiClient(deployment.axisApi);
-const server = new rpc.Server(serverRpcUrl);
+const server = new rpc.Server(serverRpcUrl, { timeout: 15000 });
 const reader = new AxisContractClient({
   rpcUrl: serverRpcUrl,
   contractId: deployment.axis,
@@ -79,8 +92,8 @@ async function simulateView(contractId, method, args) {
 }
 
 /** The on-chain receipt for a merchant's invoice, or null. */
-export async function invoiceRecord(merchant, invoiceId) {
-  const sim = await simulateView(deployment.backed, "invoice", [address(merchant), text(invoiceId)]);
+export async function invoiceRecord(merchant, invoiceId, contract = requireV2()) {
+  const sim = await simulateView(contract, "invoice", [address(merchant), text(invoiceId)]);
   if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
   const record = scValToNative(sim.result.retval);
   if (!record) return null;
@@ -88,14 +101,50 @@ export async function invoiceRecord(merchant, invoiceId) {
     payer: record.payer,
     usdc: record.usdc_amount.toString(),
     xlm: record.xlm_spent.toString(),
+    maxXlm: record.max_xlm?.toString() ?? null,
     ledger: Number(record.ledger),
     paidAt: Number(record.paid_at),
   };
 }
 
+async function invoiceAmount(merchant, invoiceId) {
+  const sim = await simulateView(requireV2(), "invoice_amount", [address(merchant), text(invoiceId)]);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  return scValToNative(sim.result.retval) ?? null;
+}
+
 async function merchantCanReceive(merchant) {
   const sim = await simulateView(deployment.usdc, "authorized", [address(merchant)]);
-  return !rpc.Api.isSimulationError(sim) && scValToNative(sim.result.retval) === true;
+  if (rpc.Api.isSimulationError(sim)) {
+    if (contractCode(sim.error) === 13) return false;
+    throw new Error(sim.error);
+  }
+  return scValToNative(sim.result.retval) === true;
+}
+
+/** Only the merchant can sign the envelope returned here. No server funding or relay. */
+export async function issue(body) {
+  const merchant = parseAddress(body.merchant, "merchant");
+  const invoiceId = parseInvoiceId(body.invoiceId);
+  const usdc = parseStroops(body.usdc, "usdc");
+  if (!StrKey.isValidEd25519PublicKey(merchant)) {
+    throw new InputError("invalid-address", "Connect your G… merchant account in Freighter.");
+  }
+  const contract = new Contract(requireV2());
+  let source;
+  try {
+    source = await server.getAccount(merchant);
+  } catch {
+    return { ok: false, reason: "account-not-funded" };
+  }
+  if (!(await merchantCanReceive(merchant))) return { ok: false, reason: "merchant-cannot-receive" };
+  const tx = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(contract.call("issue_invoice", address(merchant), text(invoiceId), i128(usdc)))
+    .setTimeout(180)
+    .build();
+  const sim = await simulateWithRetry(tx);
+  if (rpc.Api.isSimulationError(sim)) return { ok: false, reason: errorReason(contractCode(sim.error)) };
+  return { ok: true, xdr: rpc.assembleTransaction(tx, sim).build().toXDR(), networkPassphrase: Networks.TESTNET };
 }
 
 function readEvents(events) {
@@ -138,7 +187,7 @@ export function axisOutcome(events) {
 }
 
 async function liveAxis() {
-  const res = await fetch(`${deployment.axisApi}/contract`);
+  const res = await fetch(`${deployment.axisApi}/contract`, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`AXIS lookup failed: ${res.status}`);
   const body = await res.json();
   if (body.address !== deployment.axis) {
@@ -157,7 +206,7 @@ async function simulatePayment({ payer, merchant, invoiceId, usdc, maxXlm, order
   }
   const tx = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: Networks.TESTNET })
     .addOperation(
-      new Contract(deployment.backed).call(
+      new Contract(requireV2()).call(
         "pay_invoice",
         address(payer),
         address(merchant),
@@ -210,16 +259,20 @@ export async function preview(body) {
   const payer = body.payer ? parseAddress(body.payer, "payer") : null;
   const requestedMax = body.maxXlm ? parseStroops(body.maxXlm, "maxXlm") : null;
 
-  await liveAxis();
+  requireV2();
+  const expected = await invoiceAmount(merchant, invoiceId);
+  if (expected === null) return { ok: false, reason: "not-issued" };
+  if (expected !== usdc) return { ok: false, reason: "amount-mismatch", usdc: expected.toString() };
   const paid = await invoiceRecord(merchant, invoiceId);
   if (paid) return { ok: false, reason: "already-paid", receipt: paid };
   if (!(await merchantCanReceive(merchant))) return { ok: false, reason: "merchant-cannot-receive" };
 
-  const [quoted, wider] = await Promise.all([quoteExact(usdc), quoteExact(usdc * 2n)]);
+  await liveAxis();
+  const [quoted, wider] = await Promise.all([quoteExact(usdc), quoteExact(usdc * 2n).catch(() => ({}))]);
   if (quoted.error) return { ok: false, reason: "quote-failed", detail: quoted.error };
   // A few orders from a quote for twice the amount cover one that dies before the payment.
   const spares = (wider.orders ?? []).filter((id) => !quoted.orders.includes(id)).slice(0, SPARE_ORDERS);
-  const orderIds = [...quoted.orders, ...spares].slice(0, MAX_ORDERS);
+  const orderIds = [...new Set([...quoted.orders, ...spares])].slice(0, MAX_ORDERS);
   const known = new Map(await Promise.all(orderIds.map(async (id) => [id, await reader.order(BigInt(id))])));
   const prices = [...known.values()].filter(Boolean).map((order) => BigInt(order.price));
   const maxXlm = requestedMax ?? suggestedMaxXlm(quoted.xlm, usdc, prices);
@@ -260,6 +313,7 @@ export async function prepare(body) {
     maxXlm: parseStroops(body.maxXlm, "maxXlm"),
     orderIds: parseOrderIds(body.orderIds),
   };
+  requireV2();
   await liveAxis();
   const outcome = await simulatePayment(request);
   if (!outcome.ok) return { ok: false, reason: outcome.reason, skipped: outcome.skipped };
@@ -281,12 +335,20 @@ export async function result(body) {
   if (tx.status === "NOT_FOUND") return { ok: false, status: "NOT_FOUND" };
   if (tx.status === "SUCCESS") {
     const receipt = tx.returnValue ? scValToNative(tx.returnValue) : null;
-    if (!receipt?.usdc_amount) return { ok: false, status: "SUCCESS", reason: "not-a-payment" };
+    if (!receipt?.usdc_amount || !receipt.max_xlm) return { ok: false, status: "SUCCESS", reason: "not-a-payment" };
+    const payment = readEvents(tx.diagnosticEventsXdr).find(
+      (event) => event.contractId === requireV2() && event.topics[0] === "invoice_paid",
+    );
+    if (!payment) return { ok: false, status: "SUCCESS", reason: "not-a-payment" };
     return {
       ok: true,
       status: "SUCCESS",
+      payer: receipt.payer,
+      merchant: payment.topics[1],
+      invoiceId: payment.data.invoice_id,
       usdc: receipt.usdc_amount.toString(),
       xlm: receipt.xlm_spent.toString(),
+      maxXlm: receipt.max_xlm.toString(),
       skipped: axisOutcome(tx.diagnosticEventsXdr).skipped,
     };
   }
@@ -297,14 +359,14 @@ export async function result(body) {
 }
 
 /** The payment's transaction hash, while the RPC still keeps the event. */
-async function paymentHash(merchant, invoiceId, ledger) {
+async function paymentHash(merchant, invoiceId, ledger, contract) {
   try {
     const response = await server.getEvents({
       startLedger: ledger,
       filters: [
         {
           type: "contract",
-          contractIds: [deployment.backed],
+          contractIds: [contract],
           topics: [[xdr.ScVal.scvSymbol("invoice_paid").toXDR("base64"), address(merchant).toXDR("base64")]],
         },
       ],
@@ -320,9 +382,27 @@ async function paymentHash(merchant, invoiceId, ledger) {
 export async function invoiceStatus(query) {
   const merchant = parseAddress(query.merchant, "merchant");
   const invoiceId = parseInvoiceId(query.invoice);
-  const receipt = await invoiceRecord(merchant, invoiceId);
-  if (!receipt) return { ok: true, paid: false, canReceive: await merchantCanReceive(merchant) };
-  return { ok: true, paid: true, receipt, hash: await paymentHash(merchant, invoiceId, receipt.ledger) };
+  const historical = query.legacy === "1";
+  const contract = historical ? legacy.backed : requireV2();
+  const [receipt, amount] = await Promise.all([
+    invoiceRecord(merchant, invoiceId, contract),
+    historical ? null : invoiceAmount(merchant, invoiceId),
+  ]);
+  const info = { ok: true, legacy: historical, contract, issued: amount !== null, usdc: amount?.toString() ?? null };
+  if (!receipt) return { ...info, paid: false, canReceive: await merchantCanReceive(merchant) };
+  return { ...info, paid: true, receipt, hash: await paymentHash(merchant, invoiceId, receipt.ledger, contract) };
+}
+
+export function demoConfig() {
+  return {
+    network: deployment.network,
+    backed: requireV2(),
+    axis: deployment.axis,
+    usdc: deployment.usdc,
+    usdcIssuer: deployment.usdcIssuer,
+    xlm: deployment.xlm,
+    demoWalletWasm: deployment.demoWalletWasm,
+  };
 }
 
 export async function health() {

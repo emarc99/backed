@@ -761,3 +761,16 @@ a { color: var(--action); }
 @media (max-width: 440px) {
   .mode-option { gap: 6px; padding: 11px 4px; font-size: 0.86rem; }
 }
+
+.hero .demo-note { max-width: 34rem; margin-top: 14px; font-size: 0.94rem; }
+#pay-form, #pay-form .modes, #pay-form label, #pay-form .field { min-width: 0; }
+#pay-form .field.wide input { padding-right: 14px; font-size: 1rem; }
+#pay-form input[readonly] { background: var(--page); }
+#pay-form .mode-option { white-space: normal; }
+#ticket .ticket-sell, #ticket .ticket-min, #ticket .ticket-expect { overflow-wrap: anywhere; }
+#ticket .ticket-expect { flex-wrap: wrap; }
+.status[data-state="link-ready"] { color: var(--filled); }
+
+@media (max-width: 390px) {
+  #pay-form .mode-switch { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,27 @@
+.page-head { padding-top: 28px; }
+.page-head h1 { max-width: none; font-size: clamp(2.4rem, 4.7vw, 3.8rem); }
+h1 em { display: inline; }
+.lede { max-width: 44rem; }
+.stage > * { min-width: 0; }
+.ticket-top { flex-wrap: wrap; }
+.ticket-kicker { overflow-wrap: anywhere; }
+.ticket a { color: #a5deef; text-underline-offset: 3px; }
+.ticket dl { margin: 12px 0; }
+.ticket dt { font-size: 0.88rem; color: var(--ticket-quiet); margin-top: 10px; }
+.ticket dd { margin: 2px 0; overflow-wrap: anywhere; font: 0.88rem/1.4 ui-monospace, monospace; }
+.ticket-expect { flex-wrap: wrap; margin-top: 14px; padding-top: 10px; }
+.ticket-expect p:last-child { font-size: 1.35rem; }
+.ticket .actions:not(:has(a:not([hidden]))) { display: none; }
+.fine, #checks { border-top: 1px solid var(--line); margin: 20px 0 0; padding-top: 14px; }
+.fine { color: var(--quiet); font-size: 0.92rem; }
+#proof { list-style: none; padding: 0; margin-bottom: 0; }
+#proof li { margin-top: 8px; padding: 10px 12px; border-left: 3px solid var(--refused); background: var(--refused-bg); }
+button:enabled:hover, a.button:hover { box-shadow: 3px 3px 0 var(--ink); }
+.ticket a:focus-visible { outline-color: white; }
+@media (max-width: 860px) {
+  .stage { gap: 20px; }
+  .ticket { padding: 18px; }
+  .panel { padding: 16px; }
+  .nav { gap: 6px 10px; font-size: 0.9rem; }
+  h1 em { display: block; }
+}

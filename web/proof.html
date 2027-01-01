@@ -23,9 +23,10 @@
 
     <main>
       <section class="page-head">
-        <p class="kicker">Proof</p>
+        <p class="kicker">Historical proof · Legacy contract</p>
         <h1>A smart wallet <em>paid an invoice.</em></h1>
-        <p class="lede">Recorded on Stellar testnet by <span class="mono">npm run demo</span>. It is a staged test: the script posts both AXIS orders itself, priced above the market, and empties one maker’s allowance.</p>
+        <p class="lede">This staged Stellar testnet payment predates merchant-signed invoices. The legacy contract recorded an unbound amount: it shows what was paid, not what was billed.</p>
+        <p class="detail">The original demo script posted two AXIS orders above the market price and emptied one maker’s allowance.</p>
       </section>
 
       <section class="proof-grid">
@@ -38,7 +39,7 @@
         <article class="panel">
           <p class="result-kicker">Refused second payment</p>
           <h2>InvoiceAlreadyPaid</h2>
-          <p>Open <a href="/pay?to=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&amp;amount=0.1&amp;invoice=DEMO-3ABC5341">the same pay link</a> and the app reports it is already paid. The demo checked the contract refusal by simulation (error 104).</p>
+          <p>The script simulated a second payment for <span class="mono">DEMO-3ABC5341</span>. The legacy contract rejected it with error 104.</p>
         </article>
       </section>
 
@@ -51,11 +52,11 @@
           <li>Its standing XLM allowance to AXIS stayed at 5 XLM, expiring at ledger 6590019, before and after.</li>
           <li>The contract emitted <span class="mono">invoice_paid</span> and stored the receipt.</li>
         </ul>
-        <p class="measure-foot"><a href="/receipt?merchant=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&amp;invoice=DEMO-3ABC5341&amp;amount=0.1">Read the merchant receipt from the contract</a></p>
+        <p class="measure-foot"><a href="/receipt?merchant=GCC63ZWZMASE4DLUSJ3USV6NAAHUIBOMDL45I3JLSWQXI23SJGUA5UIV&amp;invoice=DEMO-3ABC5341&amp;amount=0.1&amp;legacy=1">Read the historical, unbound receipt</a></p>
       </section>
 
       <section class="panel ids">
-        <h2>Ids</h2>
+        <h2>Historical contract IDs</h2>
         <dl class="receipt-meta">
           <div><dt>Backed</dt><dd class="mono"><a href="https://stellar.expert/explorer/testnet/contract/CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD">CCSYQL35DHGR54AKGV5TEDB3FDL76GG6YBFNAGLU2TJ2LJDINSZNJDZD</a></dd></div>
           <div><dt>Deploy</dt><dd class="mono"><a href="https://stellar.expert/explorer/testnet/tx/11df04aeb698b0433048702ebcf5671a433a85ae95418fb27aa969e09f36ea24">11df04aeb698b0433048702ebcf5671a433a85ae95418fb27aa969e09f36ea24</a></dd></div>

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="only light" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://friendbot.stellar.org https://soroban-testnet.stellar.org; base-uri 'none'; object-src 'none'; form-action 'none'" />
+    <title>Smart wallet checkout · Backed</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/demo.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Backed</a>
+      <p class="testnet">Stellar testnet</p>
+      <nav class="nav" aria-label="Journey">
+        <a href="/demo" aria-current="page">Smart wallet</a>
+        <a href="/pay">Freighter</a>
+        <a href="/how">How it works</a>
+        <a href="/proof">Proof</a>
+      </nav>
+    </header>
+    <main>
+      <section class="page-head hero">
+        <p class="kicker">Smart wallet checkout</p>
+        <h1>Pay in XLM. <em>Settle in USDC.</em></h1>
+        <p class="lede">A designer bills 0.1 USDC. You’re the client with XLM in a contract wallet. Try the whole payment without installing an extension.</p>
+      </section>
+      <section class="stage compact">
+        <div class="panel">
+          <h2 id="title">Create a test invoice</h2>
+          <p class="detail" id="intro">Set up a disposable wallet, a merchant and a staged AXIS order with Friendbot funds. Your approval is a separate step.</p>
+          <p id="status" class="status" role="status">Loading Stellar SDK…</p>
+          <div class="actions">
+            <button id="start" type="button" disabled>Create wallet &amp; invoice</button>
+            <button id="approve" type="button" hidden>Approve up to 1 XLM</button>
+            <button id="refresh" type="button" class="ghost" hidden>Refresh quote</button>
+            <button id="recheck" type="button" hidden>Check confirmation</button>
+            <a class="button" id="receipt" hidden target="_blank" rel="noopener">Open merchant receipt</a>
+            <a class="button ghost" id="restart" href="/demo" hidden>New demo</a>
+          </div>
+          <section id="checks" hidden>
+            <h2 id="checks-title">Try a refusal</h2>
+            <p class="detail">Live contract simulations only. No signatures or broadcasts.</p>
+            <div class="actions">
+              <button id="short" type="button" class="ghost">Try 0.09 USDC</button>
+              <button id="budget" type="button" class="ghost">Cap at 0.1 XLM</button>
+              <button id="duplicate" type="button" class="ghost" hidden>Try paying again</button>
+            </div>
+            <ul id="proof" aria-live="polite"></ul>
+          </section>
+          <p class="fine">Testnet only. This tab holds the disposable Ed25519 owner key in memory. No passkey or recovery. Closing or reloading loses access. Never send real funds.</p>
+        </div>
+        <aside class="ticket" id="ticket">
+          <div class="ticket-top">
+            <p class="ticket-kicker" id="invoice">Design invoice</p>
+            <p class="ticket-state" id="state">Example</p>
+          </div>
+          <p class="ticket-sell"><span class="mono">0.1</span> <small>USDC</small></p>
+          <p class="ticket-arrow">costs at most</p>
+          <p class="ticket-min"><span class="mono">1</span> <small>XLM</small></p>
+          <div class="ticket-expect"><p id="cost-label">AXIS quote</p><p class="mono" id="cost">—</p></div>
+          <div class="ticket-expect" id="refund-row" hidden><p id="refund-label">Expected refund</p><p class="mono" id="refund"></p></div>
+          <p class="ticket-note" id="note">Unused XLM returns to the contract wallet. A separate test account covers network fees.</p>
+          <dl id="details" hidden>
+            <dt>Contract payer</dt><dd><a id="payer" target="_blank" rel="noopener"></a></dd>
+            <dt>Merchant</dt><dd><a id="merchant" target="_blank" rel="noopener"></a></dd>
+            <dt>AXIS order · staged</dt><dd id="order"></dd>
+          </dl>
+          <div class="actions">
+            <a id="issue" target="_blank" rel="noopener" hidden>View issuance</a>
+            <a id="explorer" target="_blank" rel="noopener" hidden>View transaction ↗</a>
+          </div>
+        </aside>
+      </section>
+    </main>
+    <script src="/stellar-sdk.js"></script>
+    <script type="module" src="/demo.js"></script>
+  </body>
+</html>
